@@ -13,7 +13,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
@@ -39,8 +39,19 @@ jobs:
               <uses-permission android:name="android.permission.ACCESS_MOCK_LOCATION"/>
               <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
               <uses-permission android:name="android.permission.WAKE_LOCK"/>
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n"""
-          svc = """        <service
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n"""
+          svc = """        <provider
+                  android:name="androidx.core.content.FileProvider"
+                  android:authorities="${applicationId}.fileprovider"
+                  android:exported="false"
+                  android:grantUriPermissions="true">
+                  <meta-data
+                      android:name="android.support.FILE_PROVIDER_PATHS"
+                      android:resource="@xml/file_paths"/>
+              </provider>
+              <service
                   android:name=".OrderAutoAcceptService"
                   android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
                   android:exported="true">
@@ -67,9 +78,9 @@ jobs:
           open(p, "w").write(s)
           '
           flutter pub get
-          flutter build apk --release --target-platform android-arm64 --dart-define=APP_MODE=client
+          flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }} --dart-define=APP_MODE=client --dart-define=APP_BUILD=${{ github.run_number }}
           cp build/app/outputs/flutter-apk/app-release.apk ../OrderBaaz-Client-arm64.apk
-          flutter build apk --release --target-platform android-arm64 --dart-define=APP_MODE=admin
+          flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }} --dart-define=APP_MODE=admin --dart-define=APP_BUILD=${{ github.run_number }}
           cp build/app/outputs/flutter-apk/app-release.apk ../OrderBaaz-Admin-arm64.apk
 
       - name: Publish GitHub Release

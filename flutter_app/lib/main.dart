@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -13,7 +14,159 @@ const String BASE_URL = String.fromEnvironment(
   defaultValue: 'https://orderbaaz-pro.up.railway.app',
 );
 const String APP_MODE = String.fromEnvironment('APP_MODE', defaultValue: 'client');
+const int APP_BUILD = int.fromEnvironment('APP_BUILD', defaultValue: 1);
 const String ADMIN_PASS = 'OrderBaaz@2026';
+const String GITHUB_RELEASES_API = 'https://api.github.com/repos/akashtyagi534-tech/ORDER-BAAZ/releases/latest';
+
+class AppUpdater {
+  static const _channel = MethodChannel('com.orderbaaz.pro/dispatch');
+  static bool _checkedThisSession = false;
+
+  static Future<void> checkForUpdate(BuildContext context, {bool manual = false}) async {
+    if (!manual && _checkedThisSession) return;
+    _checkedThisSession = true;
+
+    try {
+      final res = await http
+          .get(Uri.parse(GITHUB_RELEASES_API), headers: {'Accept': 'application/vnd.github+json'})
+          .timeout(const Duration(seconds: 10));
+      if (res.statusCode != 200) {
+        if (manual && context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not check updates right now')));
+        }
+        return;
+      }
+
+      final data = jsonDecode(res.body);
+      final tagName = (data['tag_name'] ?? '').toString();
+      final parts = tagName.split('.');
+      final remoteBuild = int.tryParse(parts.isNotEmpty ? parts.last : '') ?? 0;
+
+      if (remoteBuild <= APP_BUILD) {
+        if (manual && context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('You are on the latest version (Build $APP_BUILD)')));
+        }
+        return;
+      }
+
+      final targetAssetName = APP_MODE == 'admin' ? 'OrderBaaz-Admin-arm64.apk' : 'OrderBaaz-Client-arm64.apk';
+      final assets = (data['assets'] as List<dynamic>?) ?? [];
+      final asset = assets.cast<Map<String, dynamic>>().firstWhere(
+        (a) => (a['name'] ?? '').toString() == targetAssetName,
+        orElse: () => <String, dynamic>{},
+      );
+      final downloadUrl = (asset['browser_download_url'] ?? '').toString();
+      if (downloadUrl.isEmpty) return;
+
+      await _channel.invokeMethod('showUpdateNotification', {
+        'title': '🚀 OrderBaaz $tagName Update Ready!',
+        'body': 'New update available. Open app and tap Update Now.',
+      });
+
+      if (!context.mounted) return;
+      _showUpdateDialog(context, tagName, downloadUrl, (data['body'] ?? '').toString());
+    } catch (_) {}
+  }
+
+  static void _showUpdateDialog(BuildContext context, String version, String url, String notes) {
+    bool downloading = false;
+    double progress = 0.0;
+    String statusText = 'Tap UPDATE NOW to download & install directly.';
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            Future<void> startUpdate() async {
+              setDialogState(() {
+                downloading = true;
+                progress = 0.0;
+                statusText = 'Downloading $version...';
+              });
+              try {
+                final dir = await _channel.invokeMethod<String>('getUpdateDir') ?? '';
+                if (dir.isEmpty) throw Exception('Cache dir unavailable');
+                final filePath = '$dir/orderbaaz_update.apk';
+                final file = File(filePath);
+                if (await file.exists()) await file.delete();
+
+                final client = http.Client();
+                final req = http.Request('GET', Uri.parse(url));
+                final streamed = await client.send(req);
+                final total = streamed.contentLength ?? 0;
+                int received = 0;
+                final sink = file.openWrite();
+
+                await for (final chunk in streamed.stream) {
+                  sink.add(chunk);
+                  received += chunk.length;
+                  if (total > 0) {
+                    setDialogState(() {
+                      progress = received / total;
+                      statusText = 'Downloading: ${(progress * 100).toStringAsFixed(0)}%';
+                    });
+                  }
+                }
+                await sink.flush();
+                await sink.close();
+                client.close();
+
+                setDialogState(() => statusText = 'Opening Android Installer...');
+                final res = await _channel.invokeMethod<String>('installApk', {'path': filePath});
+                if (res == 'PERMISSION_REQUIRED') {
+                  setDialogState(() {
+                    downloading = false;
+                    statusText = 'Allow "Install unknown apps" in Settings, then tap UPDATE NOW again.';
+                  });
+                } else if (ctx.mounted) {
+                  Navigator.of(ctx).pop();
+                }
+              } catch (e) {
+                setDialogState(() {
+                  downloading = false;
+                  statusText = 'Download failed. Please check internet and retry.';
+                });
+              }
+            }
+
+            return AlertDialog(
+              backgroundColor: const Color(0xFF111827),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: Color(0xFF00E676))),
+              title: Text('🚀 Update Available ($version)', style: const TextStyle(color: Color(0xFF00E676), fontWeight: FontWeight.bold, fontSize: 17)),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (notes.trim().isNotEmpty) ...[
+                    Text(notes.trim(), maxLines: 4, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                    const SizedBox(height: 10),
+                  ],
+                  Text(statusText, style: const TextStyle(fontSize: 13, color: Colors.white)),
+                  if (downloading) ...[
+                    const SizedBox(height: 12),
+                    LinearProgressIndicator(value: progress > 0 ? progress : null, color: const Color(0xFF00E676), backgroundColor: Colors.white12),
+                  ],
+                ],
+              ),
+              actions: [
+                if (!downloading)
+                  TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Later', style: TextStyle(color: Colors.white54))),
+                if (!downloading)
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00E676), foregroundColor: Colors.black),
+                    onPressed: startUpdate,
+                    child: const Text('UPDATE NOW', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+}
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -124,6 +277,7 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _initTts();
     _initSession();
+    WidgetsBinding.instance.addPostFrameCallback((_) => AppUpdater.checkForUpdate(context));
     _syncTimer = Timer.periodic(const Duration(seconds: 6), (_) => _heartbeatTick());
   }
 
@@ -564,6 +718,11 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
         title: const Text('⚡ OrderBaaz Turbo'),
         actions: [
           IconButton(
+            tooltip: 'Check Update',
+            icon: const Icon(Icons.system_update, color: Colors.cyanAccent),
+            onPressed: () => AppUpdater.checkForUpdate(context, manual: true),
+          ),
+          IconButton(
             tooltip: 'Floating Capsule',
             icon: const Icon(Icons.picture_in_picture_alt, color: Color(0xFF00E676)),
             onPressed: () => platformChannel.invokeMethod('startFloatingCapsule'),
@@ -889,6 +1048,7 @@ class _AdminShellState extends State<AdminShell> {
   void initState() {
     super.initState();
     _loadAll();
+    WidgetsBinding.instance.addPostFrameCallback((_) => AppUpdater.checkForUpdate(context));
   }
 
   Future<void> _loadAll() async {
@@ -948,7 +1108,17 @@ class _AdminShellState extends State<AdminShell> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('🛡️ OrderBaaz Admin'), actions: [IconButton(onPressed: _loadAll, icon: const Icon(Icons.refresh))]),
+      appBar: AppBar(
+        title: const Text('🛡️ OrderBaaz Admin'),
+        actions: [
+          IconButton(
+            tooltip: 'Check Update',
+            icon: const Icon(Icons.system_update, color: Colors.cyanAccent),
+            onPressed: () => AppUpdater.checkForUpdate(context, manual: true),
+          ),
+          IconButton(onPressed: _loadAll, icon: const Icon(Icons.refresh)),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(14),
         children: [
