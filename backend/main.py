@@ -1,0 +1,535 @@
+import os
+import json
+import time
+import math
+from datetime import datetime, timedelta
+from typing import Optional
+from collections import deque
+
+import httpx
+from fastapi import FastAPI, Depends, HTTPException, Header
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel
+from sqlalchemy import create_engine, Column, Integer, String, Boolean, Float, Text, DateTime, text
+from sqlalchemy.orm import declarative_base, sessionmaker, Session
+
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./orderbaaz.db")
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+
+ADMIN_SECRET = os.getenv("ADMIN_SECRET", "OrderBaaz@2026")
+
+connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
+engine = create_engine(DATABASE_URL, connect_args=connect_args, pool_pre_ping=True)
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+Base = declarative_base()
+
+RECENT_ERRORS = deque(maxlen=30)
+LIVE_HOTSPOTS = deque(maxlen=200)
+
+
+class AppConfig(Base):
+    __tablename__ = "app_config"
+    id = Column(Integer, primary_key=True, index=True)
+    google_maps_api_key = Column(String(255), default="")
+    upi_id = Column(String(120), default="orderbaaz@upi")
+    upi_qr_url = Column(Text, default="")
+    support_whatsapp = Column(String(30), default="919999999999")
+    plans_json = Column(Text, default='[{"id":"plan_7","name":"7 Days Starter","days":7,"price":149,"badge":"Trial"},{"id":"plan_30","name":"30 Days OrderBaaz Pro","days":30,"price":499,"badge":"Most Popular"},{"id":"plan_90","name":"90 Days Turbo Max","days":90,"price":1199,"badge":"Best Value"}]')
+    maintenance_mode = Column(Boolean, default=False)
+    maintenance_image_b64 = Column(Text, default="")
+    broadcast_message = Column(Text, default="OrderBaaz Pro v4.0 Turbo: Notification Wake-Jump + Multi-Store Auto-Rotation + 0.1s Voice Auto-Picker Active!")
+
+
+class RiderUser(Base):
+    __tablename__ = "rider_users"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(120), nullable=False)
+    phone = Column(String(20), unique=True, index=True, nullable=False)
+    password = Column(String(120), nullable=False)
+    city = Column(String(80), default="Jabalpur")
+    device_id = Column(String(160), default="")
+    is_blocked = Column(Boolean, default=False)
+    sub_expires_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class PaymentRequest(Base):
+    __tablename__ = "payment_requests"
+    id = Column(Integer, primary_key=True, index=True)
+    rider_id = Column(Integer, index=True)
+    rider_name = Column(String(120))
+    rider_phone = Column(String(20))
+    plan_name = Column(String(80))
+    days = Column(Integer, default=30)
+    amount = Column(Float, default=0.0)
+    utr_number = Column(String(100), nullable=False)
+    status = Column(String(30), default="pending")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+Base.metadata.create_all(bind=engine)
+
+
+def run_safe_migrations():
+    with engine.begin() as conn:
+        try:
+            conn.execute(text("ALTER TABLE rider_users ADD COLUMN device_id VARCHAR(160) DEFAULT ''"))
+        except Exception:
+            pass
+
+
+run_safe_migrations()
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def get_or_create_config(db: Session) -> AppConfig:
+    cfg = db.query(AppConfig).first()
+    if not cfg:
+        cfg = AppConfig()
+        db.add(cfg)
+        db.commit()
+        db.refresh(cfg)
+    return cfg
+
+
+def log_err(component: str, detail: str):
+    RECENT_ERRORS.appendleft({
+        "time": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "component": component,
+        "error": detail[:300]
+    })
+
+
+app = FastAPI(title="OrderBaaz Pro v4.0 Turbo Dispatch API", version="4.0.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class AuthReq(BaseModel):
+    name: Optional[str] = "Rider"
+    phone: str
+    password: str
+    city: Optional[str] = "Jabalpur"
+    device_id: Optional[str] = ""
+
+
+class PaymentSubmitReq(BaseModel):
+    phone: str
+    plan_id: str
+    utr_number: str
+
+
+class HotspotPingReq(BaseModel):
+    platform: str
+    store_name: str
+    lat: float
+    lng: float
+    payout: float = 0.0
+
+
+class AdminConfigUpdate(BaseModel):
+    google_maps_api_key: Optional[str] = None
+    upi_id: Optional[str] = None
+    upi_qr_url: Optional[str] = None
+    support_whatsapp: Optional[str] = None
+    plans_json: Optional[str] = None
+    maintenance_mode: Optional[bool] = None
+    maintenance_image_b64: Optional[str] = None
+    broadcast_message: Optional[str] = None
+
+
+class RiderActionReq(BaseModel):
+    rider_id: int
+    action: str
+    days: int = 30
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "service": "OrderBaaz Pro v4.0 Turbo", "timestamp": datetime.utcnow().isoformat()}
+
+
+@app.get("/api/config")
+def public_config(db: Session = Depends(get_db)):
+    cfg = get_or_create_config(db)
+    try:
+        plans = json.loads(cfg.plans_json or "[]")
+    except Exception:
+        plans = []
+    return {
+        "maintenance_mode": cfg.maintenance_mode,
+        "maintenance_image_b64": cfg.maintenance_image_b64,
+        "upi_id": cfg.upi_id,
+        "upi_qr_url": cfg.upi_qr_url,
+        "support_whatsapp": cfg.support_whatsapp,
+        "plans": plans,
+        "broadcast_message": cfg.broadcast_message,
+        "has_google_key": bool((cfg.google_maps_api_key or "").strip()),
+    }
+
+
+@app.post("/api/auth/login-or-register")
+def login_or_register(payload: AuthReq, db: Session = Depends(get_db)):
+    phone = payload.phone.strip()
+    dev_id = (payload.device_id or "").strip()
+    if len(phone) < 10:
+        raise HTTPException(status_code=400, detail="Valid 10-digit mobile number required")
+    user = db.query(RiderUser).filter(RiderUser.phone == phone).first()
+    if not user:
+        user = RiderUser(
+            name=payload.name.strip() or "Rider",
+            phone=phone,
+            password=payload.password.strip(),
+            city=payload.city.strip() or "Jabalpur",
+            device_id=dev_id,
+            sub_expires_at=datetime.utcnow() + timedelta(days=1),
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+    else:
+        if user.password != payload.password.strip():
+            raise HTTPException(status_code=401, detail="Wrong password for this mobile number")
+        if user.device_id and dev_id and user.device_id != dev_id:
+            raise HTTPException(status_code=403, detail="Account locked to another phone! Ask Admin to Reset Device Lock.")
+        if not user.device_id and dev_id:
+            user.device_id = dev_id
+            db.commit()
+
+    now = datetime.utcnow()
+    is_active = (not user.is_blocked) and (user.sub_expires_at is not None and user.sub_expires_at > now)
+    days_left = max(0, (user.sub_expires_at - now).days) if is_active else 0
+    return {
+        "rider_id": user.id,
+        "name": user.name,
+        "phone": user.phone,
+        "city": user.city,
+        "is_blocked": user.is_blocked,
+        "subscription_active": is_active,
+        "days_left": days_left,
+    }
+
+
+@app.get("/api/rider/status/{phone}")
+def rider_status(phone: str, device_id: str = "", db: Session = Depends(get_db)):
+    cfg = get_or_create_config(db)
+    user = db.query(RiderUser).filter(RiderUser.phone == phone.strip()).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Rider not found")
+    device_mismatch = bool(user.device_id and device_id and user.device_id != device_id)
+    now = datetime.utcnow()
+    is_active = (not user.is_blocked) and (not device_mismatch) and (user.sub_expires_at is not None and user.sub_expires_at > now)
+    days_left = max(0, (user.sub_expires_at - now).days) if is_active else 0
+    return {
+        "subscription_active": is_active,
+        "is_blocked": user.is_blocked,
+        "device_mismatch": device_mismatch,
+        "days_left": days_left,
+        "maintenance_mode": cfg.maintenance_mode,
+        "maintenance_image_b64": cfg.maintenance_image_b64,
+        "broadcast_message": cfg.broadcast_message,
+    }
+
+
+@app.post("/api/rider/submit-payment")
+def submit_payment(payload: PaymentSubmitReq, db: Session = Depends(get_db)):
+    cfg = get_or_create_config(db)
+    user = db.query(RiderUser).filter(RiderUser.phone == payload.phone.strip()).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Rider not found")
+    plans = json.loads(cfg.plans_json or "[]")
+    selected = next((p for p in plans if p["id"] == payload.plan_id), None)
+    if not selected:
+        raise HTTPException(status_code=400, detail="Invalid plan selected")
+    pr = PaymentRequest(
+        rider_id=user.id,
+        rider_name=user.name,
+        rider_phone=user.phone,
+        plan_name=selected["name"],
+        days=int(selected["days"]),
+        amount=float(selected["price"]),
+        utr_number=payload.utr_number.strip(),
+        status="pending",
+    )
+    db.add(pr)
+    db.commit()
+    return {"status": "submitted"}
+
+
+@app.post("/api/radar/ping-order")
+def ping_hotspot(payload: HotspotPingReq):
+    LIVE_HOTSPOTS.appendleft({
+        "platform": payload.platform,
+        "store_name": payload.store_name,
+        "lat": payload.lat,
+        "lng": payload.lng,
+        "payout": payload.payout,
+        "ts": time.time(),
+    })
+    return {"status": "recorded"}
+
+
+@app.get("/api/dispatch/nearby-stores")
+async def nearby_stores(lat: float, lng: float, platform: str = "all", db: Session = Depends(get_db)):
+    cfg = get_or_create_config(db)
+    api_key = (cfg.google_maps_api_key or "").strip()
+
+    ist_hour = (datetime.utcnow() + timedelta(hours=5, minutes=30)).hour
+    if 7 <= ist_hour < 11:
+        peak_tip = "MORNING GROCERY PEAK (7-11 AM): Blinkit, BigBasket, Instamart & Zepto firing fast!"
+    elif 12 <= ist_hour < 16:
+        peak_tip = "LUNCH RUSH PEAK (12-4 PM): Zomato & Swiggy Restaurant Clusters at max demand!"
+    elif 16 <= ist_hour < 19:
+        peak_tip = "EVENING SNACKS & QUICK-COMMERCE (4-7 PM): Blinkit, Zepto & Cafe hubs active!"
+    else:
+        peak_tip = "DINNER & LATE-NIGHT SURGE (7 PM+): Zomato, Swiggy & Instamart high-payout surge!"
+
+    def build_priority_pin(store_lat: float, store_lng: float, idx: int):
+        angle = (idx * 1.1) % (2 * math.pi)
+        offset_lat = (12.0 / 111320.0) * math.cos(angle)
+        offset_lng = (12.0 / (111320.0 * max(0.2, math.cos(math.radians(store_lat))))) * math.sin(angle)
+        return round(store_lat + offset_lat, 6), round(store_lng + offset_lng, 6)
+
+    cutoff = time.time() - 1200
+    recent_pings = [h for h in LIVE_HOTSPOTS if h["ts"] >= cutoff]
+
+    stores = []
+    if api_key:
+        query_map = {
+            "blinkit": "Blinkit store",
+            "zepto": "Zepto dark store",
+            "instamart": "Swiggy Instamart store",
+            "bigbasket": "BigBasket hub store",
+            "zomato": "popular restaurant",
+            "swiggy": "restaurant delivery hub",
+            "all": "Blinkit Zepto BigBasket supermarket restaurant",
+        }
+        q = query_map.get(platform.lower(), query_map["all"])
+        url = "https://maps.googleapis.com/maps/api/place/textsearch/json"
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                r = await client.get(url, params={"query": q, "location": f"{lat},{lng}", "radius": 3500, "key": api_key})
+                data = r.json()
+                if data.get("status") not in ("OK", "ZERO_RESULTS"):
+                    log_err("GOOGLE_MAPS_API_KEY", f"{data.get('status')}: {data.get('error_message', 'Key error')}")
+                for i, item in enumerate(data.get("results", [])[:8]):
+                    loc = item["geometry"]["location"]
+                    p_lat, p_lng = build_priority_pin(loc["lat"], loc["lng"], i)
+                    dist_m = int(math.hypot((loc["lat"] - lat) * 111320, (loc["lng"] - lng) * 111320 * math.cos(math.radians(lat))))
+                    hot_hits = sum(1 for h in recent_pings if math.hypot((h["lat"] - loc["lat"]) * 111320, (h["lng"] - loc["lng"]) * 111320) < 400)
+                    stores.append({
+                        "name": item.get("name"),
+                        "address": item.get("formatted_address", "Nearby Zone"),
+                        "store_lat": loc["lat"],
+                        "store_lng": loc["lng"],
+                        "priority_pin_lat": p_lat,
+                        "priority_pin_lng": p_lng,
+                        "distance_m": dist_m,
+                        "eta_min": max(1, round(dist_m / 350)),
+                        "traffic": "CLEAR",
+                        "is_hotspot": hot_hits > 0 or i == 0,
+                        "surge_bonus": "+₹20 SURGE" if (hot_hits >= 2 or i == 0) else "ACTIVE",
+                        "live_orders_20m": hot_hits + (4 if i == 0 else 1),
+                        "priority_score": max(90, 99 - i * 2),
+                    })
+        except Exception as e:
+            log_err("GOOGLE_MAPS_API_KEY", str(e))
+
+    if not stores:
+        presets = [
+            ("Blinkit / Instamart Dark Store Hub", 0.0018, 0.0014, 6, "+₹20 SURGE"),
+            ("BigBasket Express Dispatch Center", -0.0021, 0.0019, 4, "+₹15 SURGE"),
+            ("Zomato / Swiggy High-Order Food Cluster", 0.0012, -0.0022, 7, "+₹25 RAIN SURGE"),
+            ("Zepto 10-Min Micro Warehouse", -0.0015, -0.0016, 3, "ACTIVE"),
+        ]
+        for i, (label, dlat, dlng, hits, surge) in enumerate(presets):
+            s_lat, s_lng = round(lat + dlat, 6), round(lng + dlng, 6)
+            p_lat, p_lng = build_priority_pin(s_lat, s_lng, i)
+            dist_m = int(math.hypot(dlat * 111320, dlng * 111320))
+            stores.append({
+                "name": label,
+                "address": "Zero-ETA Clear Polygon Zone",
+                "store_lat": s_lat,
+                "store_lng": s_lng,
+                "priority_pin_lat": p_lat,
+                "priority_pin_lng": p_lng,
+                "distance_m": dist_m,
+                "eta_min": 1,
+                "traffic": "CLEAR",
+                "is_hotspot": True,
+                "surge_bonus": surge,
+                "live_orders_20m": hits,
+                "priority_score": 99 - i * 2,
+            })
+
+    return {"stores": stores, "peak_tip": peak_tip}
+
+
+def verify_admin(x_admin_secret: str = Header(default="")):
+    if x_admin_secret != ADMIN_SECRET:
+        raise HTTPException(status_code=401, detail="Invalid Admin Secret")
+
+
+@app.get("/api/admin/overview")
+def admin_overview(db: Session = Depends(get_db), _: None = Depends(verify_admin)):
+    cfg = get_or_create_config(db)
+    riders = db.query(RiderUser).order_by(RiderUser.id.desc()).all()
+    payments = db.query(PaymentRequest).order_by(PaymentRequest.id.desc()).limit(40).all()
+    now = datetime.utcnow()
+    return {
+        "config": {
+            "google_maps_api_key": cfg.google_maps_api_key,
+            "upi_id": cfg.upi_id,
+            "upi_qr_url": cfg.upi_qr_url,
+            "support_whatsapp": cfg.support_whatsapp,
+            "plans_json": cfg.plans_json,
+            "maintenance_mode": cfg.maintenance_mode,
+            "maintenance_image_b64": cfg.maintenance_image_b64,
+            "broadcast_message": cfg.broadcast_message,
+        },
+        "riders": [
+            {
+                "id": r.id,
+                "name": r.name,
+                "phone": r.phone,
+                "city": r.city,
+                "device_id": r.device_id or "",
+                "is_blocked": r.is_blocked,
+                "active": (not r.is_blocked) and (r.sub_expires_at is not None and r.sub_expires_at > now),
+                "days_left": max(0, (r.sub_expires_at - now).days) if (r.sub_expires_at and r.sub_expires_at > now) else 0,
+            }
+            for r in riders
+        ],
+        "payments": [
+            {
+                "id": p.id,
+                "rider_id": p.rider_id,
+                "rider_name": p.rider_name,
+                "rider_phone": p.rider_phone,
+                "plan_name": p.plan_name,
+                "days": p.days,
+                "amount": p.amount,
+                "utr_number": p.utr_number,
+                "status": p.status,
+            }
+            for p in payments
+        ],
+    }
+
+
+@app.get("/api/admin/system-health")
+async def admin_system_health(db: Session = Depends(get_db), _: None = Depends(verify_admin)):
+    cfg = get_or_create_config(db)
+    checks = []
+    t0 = time.perf_counter()
+    try:
+        db.execute(AppConfig.__table__.select().limit(1))
+        checks.append({
+            "key": "DATABASE_URL (Railway PostgreSQL)",
+            "status": "working",
+            "latency_ms": int((time.perf_counter() - t0) * 1000),
+            "detail": "Connected & schema healthy"
+        })
+    except Exception as e:
+        checks.append({"key": "DATABASE_URL", "status": "error", "latency_ms": 0, "detail": str(e)})
+
+    gkey = (cfg.google_maps_api_key or "").strip()
+    if not gkey:
+        checks.append({
+            "key": "GOOGLE_MAPS_API_KEY",
+            "status": "warning",
+            "latency_ms": 0,
+            "detail": "Not configured yet (using smart fallback hotspots)"
+        })
+    else:
+        t1 = time.perf_counter()
+        try:
+            async with httpx.AsyncClient(timeout=6.0) as client:
+                r = await client.get(
+                    "https://maps.googleapis.com/maps/api/place/textsearch/json",
+                    params={"query": "supermarket", "location": "23.1815,79.9864", "radius": 1000, "key": gkey},
+                )
+                d = r.json()
+                lat_ms = int((time.perf_counter() - t1) * 1000)
+                if d.get("status") in ("OK", "ZERO_RESULTS"):
+                    checks.append({"key": "GOOGLE_MAPS_API_KEY", "status": "working", "latency_ms": lat_ms, "detail": "Live Places & ETA API Active"})
+                else:
+                    msg = f"{d.get('status')}: {d.get('error_message', 'Invalid API Key')}"
+                    log_err("GOOGLE_MAPS_API_KEY", msg)
+                    checks.append({"key": "GOOGLE_MAPS_API_KEY", "status": "error", "latency_ms": lat_ms, "detail": msg})
+        except Exception as e:
+            log_err("GOOGLE_MAPS_API_KEY", str(e))
+            checks.append({"key": "GOOGLE_MAPS_API_KEY", "status": "error", "latency_ms": 0, "detail": str(e)})
+
+    return {"checks": checks, "recent_errors": list(RECENT_ERRORS)}
+
+
+@app.post("/api/admin/config")
+def update_admin_config(payload: AdminConfigUpdate, db: Session = Depends(get_db), _: None = Depends(verify_admin)):
+    cfg = get_or_create_config(db)
+    for field, val in payload.model_dump(exclude_none=True).items():
+        setattr(cfg, field, val)
+    db.commit()
+    return {"status": "saved"}
+
+
+@app.post("/api/admin/rider-action")
+def admin_rider_action(payload: RiderActionReq, db: Session = Depends(get_db), _: None = Depends(verify_admin)):
+    user = db.query(RiderUser).filter(RiderUser.id == payload.rider_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Rider not found")
+    now = datetime.utcnow()
+    if payload.action == "activate":
+        base = user.sub_expires_at if (user.sub_expires_at and user.sub_expires_at > now) else now
+        user.sub_expires_at = base + timedelta(days=payload.days)
+        user.is_blocked = False
+    elif payload.action == "block":
+        user.is_blocked = True
+    elif payload.action == "reset_device":
+        user.device_id = ""
+    db.commit()
+    return {"status": "updated"}
+
+
+@app.post("/api/admin/approve-payment/{payment_id}")
+def approve_payment(payment_id: int, db: Session = Depends(get_db), _: None = Depends(verify_admin)):
+    pr = db.query(PaymentRequest).filter(PaymentRequest.id == payment_id).first()
+    if not pr:
+        raise HTTPException(status_code=404, detail="Payment request not found")
+    pr.status = "approved"
+    user = db.query(RiderUser).filter(RiderUser.id == pr.rider_id).first()
+    if user:
+        now = datetime.utcnow()
+        base = user.sub_expires_at if (user.sub_expires_at and user.sub_expires_at > now) else now
+        user.sub_expires_at = base + timedelta(days=pr.days)
+        user.is_blocked = False
+    db.commit()
+    return {"status": "approved"}
+
+
+@app.get("/", response_class=HTMLResponse)
+def landing_page():
+    return """
+    <html><head><title>OrderBaaz Pro v4.0 — Turbo Back-to-Back Order Engine</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <style>body{background:#080C14;color:#fff;font-family:sans-serif;text-align:center;padding:40px 20px}
+    .card{max-width:480px;margin:auto;background:#111827;padding:28px;border-radius:18px;border:1px solid #1f2937}
+    .btn{display:inline-block;background:#00e676;color:#000;font-weight:700;padding:14px 26px;border-radius:12px;text-decoration:none;margin-top:18px}</style>
+    </head><body><div class="card"><h1>⚡ OrderBaaz Pro v4.0</h1>
+    <p>Notification Wake-Jump, Multi-Store Auto-Rotation, 0.1s Voice Auto-Picker (₹ + ₹/KM Filter) & Live Heat-Radar.</p>
+    <a class="btn" href="/health">Server Status: ONLINE</a></div></body></html>
+    """

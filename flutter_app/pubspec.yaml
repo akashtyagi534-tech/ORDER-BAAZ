@@ -1,0 +1,24 @@
+name: orderbaaz_pro
+description: OrderBaaz Pro v4.0 Turbo Rider Command Center
+publish_to: 'none'
+version: 4.0.0+4
+
+environment:
+  sdk: '>=3.2.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.2
+  shared_preferences: ^2.3.2
+  geolocator: ^13.0.1
+  image_picker: ^1.1.2
+  flutter_tts: ^4.0.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
