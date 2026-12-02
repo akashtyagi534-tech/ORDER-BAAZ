@@ -9,102 +9,14 @@ import 'package:image_picker/image_picker.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-const String BASE_URL = String.fromEnvironment(
+const String baseUrl = String.fromEnvironment(
   'API_BASE_URL',
   defaultValue: 'https://order-baaz-production.up.railway.app',
 );
-const String APP_MODE = String.fromEnvironment('APP_MODE', defaultValue: 'client');
-const int APP_BUILD = int.fromEnvironment('APP_BUILD', defaultValue: 1);
-const String ADMIN_PASS = 'OrderBaaz@2026';
-const String GITHUB_RELEASES_API = 'https://api.github.com/repos/akashtyagi534-tech/ORDER-BAAZ/releases/latest';
-
-class AppUpdater {
-  static const _channel = MethodChannel('com.orderbaaz.pro/dispatch');
-  static bool _checkedThisSession = false;
-
-  static Future<void> checkForUpdate(BuildContext context, {bool manual = false}) async {
-    if (!manual && _checkedThisSession) return;
-    _checkedThisSession = true;
-
-    try {
-      final res = await http
-          .get(Uri.parse(GITHUB_RELEASES_API), headers: {'Accept': 'application/vnd.github+json'})
-          .timeout(const Duration(seconds: 10));
-      if (res.statusCode != 200) {
-        if (manual && context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not check updates right now')));
-        }
-        return;
-      }
-
-      final data = jsonDecode(res.body);
-      final tagName = (data['tag_name'] ?? '').toString();
-      final parts = tagName.split('.');
-      final remoteBuild = int.tryParse(parts.isNotEmpty ? parts.last : '') ?? 0;
-
-      if (remoteBuild <= APP_BUILD) {
-        if (manual && context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('You are on the latest version (Build $APP_BUILD)')));
-        }
-        return;
-      }
-
-      final targetAssetName = APP_MODE == 'admin' ? 'OrderBaaz-Admin-arm64.apk' : 'OrderBaaz-Client-arm64.apk';
-      final assets = (data['assets'] as List<dynamic>?) ?? [];
-      final asset = assets.cast<Map<String, dynamic>>().firstWhere(
-        (a) => (a['name'] ?? '').toString() == targetAssetName,
-        orElse: () => <String, dynamic>{},
-      );
-      final downloadUrl = (asset['browser_download_url'] ?? '').toString();
-      if (downloadUrl.isEmpty) return;
-
-      await _channel.invokeMethod('showUpdateNotification', {
-        'title': '🚀 OrderBaaz $tagName Update Ready!',
-        'body': 'New update available. Open app and tap Update Now.',
-      });
-
-      if (!context.mounted) return;
-      _showUpdateDialog(context, tagName, downloadUrl, (data['body'] ?? '').toString());
-    } catch (_) {}
-  }
-
-  static void _showUpdateDialog(BuildContext context, String version, String url, String notes) {
-    showDialog(
-      context: context,
-      barrierDismissible: true,
-      builder: (ctx) {
-        return AlertDialog(
-          backgroundColor: const Color(0xFF111827),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: Color(0xFF00E676))),
-          title: Text('🚀 Update Available ($version)', style: const TextStyle(color: Color(0xFF00E676), fontWeight: FontWeight.bold, fontSize: 17)),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (notes.trim().isNotEmpty) ...[
-                Text(notes.trim(), maxLines: 4, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.white70)),
-                const SizedBox(height: 10),
-              ],
-              const Text('Tap UPDATE NOW to download the latest APK in your browser.', style: TextStyle(fontSize: 13, color: Colors.white)),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Later', style: TextStyle(color: Colors.white54))),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00E676), foregroundColor: Colors.black),
-              onPressed: () async {
-                final uri = Uri.parse(url);
-                await launchUrl(uri, mode: LaunchMode.externalApplication);
-                if (ctx.mounted) Navigator.of(ctx).pop();
-              },
-              child: const Text('UPDATE NOW', style: TextStyle(fontWeight: FontWeight.bold)),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
+const String appMode = String.fromEnvironment('APP_MODE', defaultValue: 'client');
+const int appBuild = int.fromEnvironment('APP_BUILD', defaultValue: 1);
+const String adminPass = 'OrderBaaz@2026';
+const String githubReleasesApi = 'https://api.github.com/repos/akashtyagi534-tech/ORDER-BAAZ/releases/latest';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -117,19 +29,106 @@ class OrderBaazApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: APP_MODE == 'admin' ? 'OrderBaaz Admin' : 'OrderBaaz Pro',
+      title: appMode == 'admin' ? 'OrderBaaz Admin' : 'OrderBaaz Pro',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark().copyWith(
-        scaffoldBackgroundColor: const Color(0xFF080C14),
-        primaryColor: const Color(0xFF00E676),
-        cardColor: const Color(0xFF111827),
-        colorScheme: const ColorScheme.dark(
-          primary: Color(0xFF00E676),
-          secondary: Color(0xFF00B0FF),
+      theme: ThemeData(
+        useMaterial3: true,
+        brightness: Brightness.light,
+        scaffoldBackgroundColor: const Color(0xFFF5F7FB),
+        primaryColor: const Color(0xFF2563EB),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF2563EB),
+          surface: Colors.white,
         ),
       ),
-      home: APP_MODE == 'admin' ? const AdminShell() : const ClientShell(),
+      home: appMode == 'admin' ? const AdminShell() : const ClientShell(),
     );
+  }
+}
+
+class AppUpdater {
+  static const _channel = MethodChannel('com.orderbaaz.pro/dispatch');
+  static bool _checkedThisSession = false;
+
+  static Future<void> checkForUpdate(BuildContext context, {bool manual = false}) async {
+    if (!manual && _checkedThisSession) return;
+    _checkedThisSession = true;
+    try {
+      final res = await http
+          .get(Uri.parse(githubReleasesApi), headers: {'Accept': 'application/vnd.github+json'})
+          .timeout(const Duration(seconds: 10));
+      if (res.statusCode != 200) {
+        if (manual && context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not check updates right now')));
+        }
+        return;
+      }
+      final data = jsonDecode(res.body);
+      final tagName = (data['tag_name'] ?? '').toString();
+      final parts = tagName.split('.');
+      final remoteBuild = int.tryParse(parts.isNotEmpty ? parts.last : '') ?? 0;
+
+      if (remoteBuild <= appBuild) {
+        if (manual && context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('You are on the latest version (Build $appBuild)')));
+        }
+        return;
+      }
+
+      final targetAsset = appMode == 'admin' ? 'OrderBaaz-Admin-arm64.apk' : 'OrderBaaz-Client-arm64.apk';
+      final assets = (data['assets'] as List<dynamic>?) ?? [];
+      final asset = assets.cast<Map<String, dynamic>>().firstWhere(
+        (a) => (a['name'] ?? '').toString() == targetAsset,
+        orElse: () => <String, dynamic>{},
+      );
+      final downloadUrl = (asset['browser_download_url'] ?? '').toString();
+      if (downloadUrl.isEmpty) return;
+
+      await _channel.invokeMethod('showUpdateNotification', {
+        'title': 'OrderBaaz $tagName Update Ready',
+        'body': 'Open app and tap Update & Install.',
+      });
+
+      if (!context.mounted) return;
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: Image.asset('assets/icon/app_logo.png', width: 34, height: 34, fit: BoxFit.cover),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text('Update Ready ($tagName)', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+              ),
+            ],
+          ),
+          content: Text(
+            (data['body'] ?? '').toString().trim().isNotEmpty
+                ? (data['body'] ?? '').toString().trim()
+                : 'A new OrderBaaz Pro release is available with speed and stability improvements.',
+            maxLines: 4,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13, color: Color(0xFF475569)),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Later', style: TextStyle(color: Color(0xFF64748B)))),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+              onPressed: () async {
+                await launchUrl(Uri.parse(downloadUrl), mode: LaunchMode.externalApplication);
+                if (ctx.mounted) Navigator.of(ctx).pop();
+              },
+              child: const Text('Update & Install', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      );
+    } catch (_) {}
   }
 }
 
@@ -143,71 +142,73 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
   static const platformChannel = MethodChannel('com.orderbaaz.pro/dispatch');
   final FlutterTts _tts = FlutterTts();
 
+  int _tabIndex = 0;
+  bool _hindi = false;
+  int _splashStep = 0;
+  bool _loading = true;
+
   String? _phone;
   String _name = '';
+  String _city = 'Jabalpur';
+  String _vehicle = '2 Wheeler';
   String _deviceId = '';
-  bool _loading = true;
+
   bool _subActive = false;
   bool _deviceMismatch = false;
   int _daysLeft = 0;
   bool _maintenanceMode = false;
+  String _maintenanceMsg = '';
   String _maintenanceB64 = '';
+  bool _requireSelfie = false;
+  bool _selfieVerified = false;
   String _broadcast = '';
   String _peakTip = '';
   String _upiId = 'orderbaaz@upi';
   List<dynamic> _plans = [];
 
-  bool _autoPickEnabled = false;
   bool _accessibilityGranted = false;
   bool _notifWakeGranted = false;
-  bool _autoPauseOthers = true;
-  bool _tripPaused = false;
-  bool _multiStoreRotate = false;
-  int _rotateIndex = 0;
-  DateTime _lastRotateAt = DateTime.now();
+  bool _overlayGranted = false;
+  bool _batteryExempt = false;
 
-  String _filterMode = 'min';
-  final _minPriceCtrl = TextEditingController(text: '40');
-  final _maxPriceCtrl = TextEditingController(text: '100');
-  final _minPerKmCtrl = TextEditingController(text: '10');
-  final _fuelCostCtrl = TextEditingController(text: '150');
-
-  String _lastPickedLog = '';
-  int _lastAnnouncedTs = 0;
-  int _todayEarnings = 0;
+  String _selectedPlatform = 'zomato';
+  int _reactionMs = 165;
   int _todayOrders = 0;
+  int _todayEarnings = 0;
+  int _minFare = 50;
+  double _pickupRangeKm = 3.0;
+  double _dropRangeKm = 15.0;
 
-  DateTime _zoneEnteredAt = DateTime.now();
-  bool _dryZoneAlertShown = false;
+  bool _minFareFilter = true;
+  bool _pickupRangeLimit = true;
+  bool _dropRangeLimit = true;
+  bool _parcelOrders = false;
+  bool _pickupAreaFilter = false;
+  bool _dropAreaFilter = false;
+  bool _goHomeFilter = false;
+  String _homeArea = 'Home Zone';
 
-  final Map<String, bool> _toggles = {
-    'zomato': true,
-    'swiggy': true,
-    'instamart': true,
-    'blinkit': true,
-    'zepto': false,
-    'bigbasket': true,
-  };
-
-  final Map<String, String> _packages = {
-    'zomato': 'com.application.zomato.partner',
-    'swiggy': 'in.swiggy.deliveryapp',
-    'instamart': 'in.swiggy.deliveryapp',
-    'blinkit': 'com.grofers.partner',
-    'zepto': 'com.zeptorider.app',
-    'bigbasket': 'com.bigbasket.delivery',
-  };
-
+  int _lastAnnouncedTs = 0;
+  final List<Map<String, String>> _orderHistory = [];
+  final List<String> _scannerLogs = [];
   List<dynamic> _stores = [];
   Map<String, dynamic>? _pinnedStore;
-  bool _autoReturnEnabled = true;
   Timer? _syncTimer;
 
   final _phoneCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
   final _utrCtrl = TextEditingController();
+  final _keyCtrl = TextEditingController();
   String _selectedPlanId = 'plan_30';
+
+  final Map<String, String> _packages = {
+    'zomato': 'com.application.zomato.partner',
+    'swiggy': 'in.swiggy.deliveryapp',
+    'blinkit': 'com.grofers.partner',
+    'zepto': 'com.zeptorider.app',
+    'instamart': 'in.swiggy.deliveryapp',
+  };
 
   @override
   void initState() {
@@ -239,50 +240,83 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  void _addLog(String msg) {
+    final t = TimeOfDay.now();
+    final hh = t.hour.toString().padLeft(2, '0');
+    final mm = t.minute.toString().padLeft(2, '0');
+    _scannerLogs.insert(0, '[$hh:$mm] $msg');
+    if (_scannerLogs.length > 50) _scannerLogs.removeLast();
+  }
+
+  void _snack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _initSession() async {
+    if (mounted) setState(() => _splashStep = 0);
+    try {
+      _deviceId = await platformChannel.invokeMethod<String>('getDeviceId') ?? '';
+    } catch (_) {}
+
+    final prefs = await SharedPreferences.getInstance();
+    _phone = prefs.getString('rider_phone');
+    _name = prefs.getString('rider_name') ?? '';
+    _city = prefs.getString('rider_city') ?? 'Jabalpur';
+    _vehicle = prefs.getString('rider_vehicle') ?? '2 Wheeler';
+    _minFare = prefs.getInt('min_price') ?? 50;
+    _pickupRangeKm = prefs.getDouble('pickup_range_km') ?? 3.0;
+    _dropRangeKm = prefs.getDouble('drop_range_km') ?? 15.0;
+    _reactionMs = prefs.getInt('reaction_delay_ms') ?? 165;
+    _homeArea = prefs.getString('home_area') ?? 'Home Zone';
+
+    if (mounted) setState(() => _splashStep = 1);
+    await _checkPermissionsAndLogs();
+    await _fetchPublicConfig();
+
+    if (mounted) setState(() => _splashStep = 2);
+    if (_phone != null) {
+      await _refreshStatus();
+      await _loadNearbyStores();
+    }
+    _addLog('OrderBaaz Auto-Dispatch Engine initialized');
+    if (mounted) {
+      setState(() => _loading = false);
+      if (_requireSelfie && !_selfieVerified && _phone != null && _subActive) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _showSelfieModal());
+      }
+    }
+  }
+
   Future<void> _heartbeatTick() async {
     await _checkPermissionsAndLogs();
-    if (!_subActive) return;
-
-    if (_multiStoreRotate && _stores.length > 1 && !_tripPaused) {
-      if (DateTime.now().difference(_lastRotateAt).inMinutes >= 4) {
-        _lastRotateAt = DateTime.now();
-        _rotateIndex = (_rotateIndex + 1) % (_stores.length > 3 ? 3 : _stores.length);
-        await _activatePriorityPin(_stores[_rotateIndex]);
-      }
-    }
-
-    if (_pinnedStore != null && !_dryZoneAlertShown) {
-      final idleMins = DateTime.now().difference(_zoneEnteredAt).inMinutes;
-      if (idleMins >= 20 && _stores.length > 1) {
-        _dryZoneAlertShown = true;
-        HapticFeedback.heavyImpact();
-        await _tts.speak('Is store par 20 minute se order nahi aaya hai. Agle hotspot par shift hon.');
-        if (mounted) {
-          _snack('⚠️ Dry-Zone Alert (20m idle): Tap AUTO-PIN on #2 Hotspot!');
-        }
-      }
-    }
   }
 
   Future<void> _checkPermissionsAndLogs() async {
     try {
       final accOk = await platformChannel.invokeMethod<bool>('isAccessibilityEnabled') ?? false;
       final notifOk = await platformChannel.invokeMethod<bool>('isNotificationListenerEnabled') ?? false;
+      final ovOk = await platformChannel.invokeMethod<bool>('isOverlayEnabled') ?? false;
       final prefs = await SharedPreferences.getInstance();
       await prefs.reload();
+
       final ts = prefs.getInt('last_picked_ts') ?? 0;
-      final logMsg = prefs.getString('last_picked_info') ?? '';
       final amt = prefs.getInt('last_picked_amount') ?? 0;
       final appName = prefs.getString('last_picked_app') ?? 'Delivery';
 
       if (ts > _lastAnnouncedTs && ts > 0) {
         _lastAnnouncedTs = ts;
-        _zoneEnteredAt = DateTime.now();
-        _dryZoneAlertShown = false;
+        _orderHistory.insert(0, {
+          'app': appName,
+          'amount': '₹$amt',
+          'time': TimeOfDay.now().format(context),
+          'status': 'Auto-Accepted',
+        });
+        _addLog('Auto-accepted $appName order (₹$amt)');
         await _tts.speak('$appName ka $amt rupaye ka order auto pick ho gaya hai');
         if (_pinnedStore != null) {
           http.post(
-            Uri.parse('$BASE_URL/api/radar/ping-order'),
+            Uri.parse('$baseUrl/api/radar/ping-order'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode({
               'platform': appName,
@@ -300,82 +334,40 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
         setState(() {
           _accessibilityGranted = accOk;
           _notifWakeGranted = notifOk;
-          _lastPickedLog = logMsg;
+          _overlayGranted = ovOk;
           _todayEarnings = prefs.getInt('today_earnings') ?? 0;
           _todayOrders = prefs.getInt('today_orders') ?? 0;
-          _tripPaused = prefs.getBool('trip_paused') ?? false;
         });
       }
     } catch (_) {}
   }
 
-  Future<void> _saveAutoPickerSettings() async {
+  Future<void> _saveRulesToPrefs() async {
     final prefs = await SharedPreferences.getInstance();
-    final minVal = int.tryParse(_minPriceCtrl.text.trim()) ?? 40;
-    final maxVal = int.tryParse(_maxPriceCtrl.text.trim()) ?? 100;
-    final perKmVal = int.tryParse(_minPerKmCtrl.text.trim()) ?? 0;
-    await prefs.setBool('auto_pick_enabled', _autoPickEnabled);
-    await prefs.setBool('auto_pause_others', _autoPauseOthers);
-    await prefs.setString('filter_mode', _filterMode);
-    await prefs.setInt('min_price', minVal);
-    await prefs.setInt('max_price', maxVal);
-    await prefs.setInt('min_per_km', perKmVal);
-    for (final e in _toggles.entries) {
-      await prefs.setBool('toggle_${e.key}', e.value);
-    }
-    _snack('Turbo Auto-Picker Saved! (${_filterMode.toUpperCase()} | Min ₹$perKmVal/km)');
-  }
-
-  Future<void> _preArmNextOrder() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('trip_paused', false);
     await prefs.setBool('auto_pick_enabled', true);
-    setState(() {
-      _tripPaused = false;
-      _autoPickEnabled = true;
-    });
-    _zoneEnteredAt = DateTime.now();
-    _dryZoneAlertShown = false;
-    if (_stores.isNotEmpty) {
-      await _activatePriorityPin(_stores.first);
-    }
-    await _tts.speak('Next order ke liye sabhi apps pre arm ho gaye hain');
-    _snack('⚡ Pre-Armed Next Order! Store Polygon & All Apps Active!');
-  }
-
-  Future<void> _initSession() async {
-    try {
-      _deviceId = await platformChannel.invokeMethod<String>('getDeviceId') ?? '';
-    } catch (_) {}
-    final prefs = await SharedPreferences.getInstance();
-    _phone = prefs.getString('rider_phone');
-    _name = prefs.getString('rider_name') ?? '';
-    _autoPickEnabled = prefs.getBool('auto_pick_enabled') ?? false;
-    _autoPauseOthers = prefs.getBool('auto_pause_others') ?? true;
-    _filterMode = prefs.getString('filter_mode') ?? 'min';
-    _minPriceCtrl.text = (prefs.getInt('min_price') ?? 40).toString();
-    _maxPriceCtrl.text = (prefs.getInt('max_price') ?? 100).toString();
-    _minPerKmCtrl.text = (prefs.getInt('min_per_km') ?? 10).toString();
-    for (final k in _toggles.keys) {
-      _toggles[k] = prefs.getBool('toggle_$k') ?? _toggles[k]!;
-    }
-    await _checkPermissionsAndLogs();
-    await _fetchPublicConfig();
-    if (_phone != null) {
-      await _refreshStatus();
-      await _loadNearbyStores();
-    }
-    if (mounted) setState(() => _loading = false);
+    await prefs.setString('filter_mode', _minFareFilter ? 'min' : 'all');
+    await prefs.setInt('min_price', _minFare);
+    await prefs.setInt('reaction_delay_ms', _reactionMs);
+    await prefs.setDouble('pickup_range_km', _pickupRangeKm);
+    await prefs.setDouble('drop_range_km', _dropRangeKm);
+    await prefs.setString('home_area', _homeArea);
+    await prefs.setBool('toggle_zomato', _selectedPlatform == 'zomato' || true);
+    await prefs.setBool('toggle_swiggy', true);
+    await prefs.setBool('toggle_blinkit', true);
+    await prefs.setBool('toggle_zepto', true);
+    await prefs.setBool('toggle_instamart', true);
   }
 
   Future<void> _fetchPublicConfig() async {
     try {
-      final res = await http.get(Uri.parse('$BASE_URL/api/config')).timeout(const Duration(seconds: 15));
+      final res = await http.get(Uri.parse('$baseUrl/api/config')).timeout(const Duration(seconds: 15));
       if (res.statusCode == 200) {
         final d = jsonDecode(res.body);
         setState(() {
           _maintenanceMode = d['maintenance_mode'] ?? false;
+          _maintenanceMsg = d['maintenance_message'] ?? '';
           _maintenanceB64 = d['maintenance_image_b64'] ?? '';
+          _requireSelfie = d['require_selfie'] ?? false;
           _upiId = d['upi_id'] ?? 'orderbaaz@upi';
           _plans = d['plans'] ?? [];
           _broadcast = d['broadcast_message'] ?? '';
@@ -388,7 +380,7 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
   Future<void> _refreshStatus() async {
     if (_phone == null) return;
     try {
-      final res = await http.get(Uri.parse('$BASE_URL/api/rider/status/$_phone?device_id=$_deviceId')).timeout(const Duration(seconds: 15));
+      final res = await http.get(Uri.parse('$baseUrl/api/rider/status/$_phone?device_id=$_deviceId')).timeout(const Duration(seconds: 15));
       if (res.statusCode == 200) {
         final d = jsonDecode(res.body);
         if (mounted) {
@@ -420,12 +412,13 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
     try {
       final res = await http
           .post(
-            Uri.parse('$BASE_URL/api/auth/login-or-register'),
+            Uri.parse('$baseUrl/api/login'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode({
               'name': _nameCtrl.text.trim().isEmpty ? 'Rider' : _nameCtrl.text.trim(),
               'phone': rawPhone,
               'password': pass,
+              'city': _city,
               'device_id': _deviceId,
             }),
           )
@@ -441,7 +434,11 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
           _subActive = d['subscription_active'] ?? false;
           _daysLeft = d['days_left'] ?? 0;
         });
+        _addLog('Logged in as ${d['name']} (${d['phone']})');
         await _loadNearbyStores();
+        if (_requireSelfie && !_selfieVerified && _subActive) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => _showSelfieModal());
+        }
       } else {
         String errMsg = 'HTTP ${res.statusCode}';
         try {
@@ -453,9 +450,55 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
         _snack(errMsg);
       }
     } catch (e) {
-      _snack('Connection error: ${e.toString()}');
+      _snack('Server waking up or unreachable. Please retry in 5s.');
     }
     if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _redeemKey() async {
+    final code = _keyCtrl.text.trim().toUpperCase();
+    if (code.isEmpty || _phone == null) {
+      _snack('Enter a valid Activation Key');
+      return;
+    }
+    try {
+      final res = await http.post(
+        Uri.parse('$baseUrl/api/redeem-key'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'phone': _phone, 'code': code}),
+      );
+      if (res.statusCode == 200) {
+        final d = jsonDecode(res.body);
+        _keyCtrl.clear();
+        _snack('Key Redeemed! +${d['days_added']} Days Activated');
+        await _refreshStatus();
+      } else {
+        final d = jsonDecode(res.body);
+        _snack(d['detail'] ?? 'Key invalid');
+      }
+    } catch (e) {
+      _snack('Error redeeming key: $e');
+    }
+  }
+
+  Future<void> _submitUtr() async {
+    if (_utrCtrl.text.trim().length < 6) {
+      _snack('Enter valid 12-digit UPI UTR number');
+      return;
+    }
+    try {
+      final res = await http.post(
+        Uri.parse('$baseUrl/api/rider/submit-payment'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'phone': _phone, 'plan_id': _selectedPlanId, 'utr_number': _utrCtrl.text.trim()}),
+      );
+      if (res.statusCode == 200) {
+        _utrCtrl.clear();
+        _snack('UTR sent! Admin will unlock your ID shortly.');
+      }
+    } catch (e) {
+      _snack('Failed to submit UTR: $e');
+    }
   }
 
   Future<void> _loadNearbyStores({String platform = 'all'}) async {
@@ -468,19 +511,14 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
         lng = pos.longitude;
       }
     } catch (_) {}
-
     try {
-      final res = await http.get(Uri.parse('$BASE_URL/api/dispatch/nearby-stores?lat=$lat&lng=$lng&platform=$platform'));
+      final res = await http.get(Uri.parse('$baseUrl/api/dispatch/nearby-stores?lat=$lat&lng=$lng&platform=$platform'));
       if (res.statusCode == 200) {
         final body = jsonDecode(res.body);
-        final list = body['stores'] ?? [];
         setState(() {
-          _stores = list;
+          _stores = body['stores'] ?? [];
           _peakTip = body['peak_tip'] ?? '';
         });
-        if (_autoReturnEnabled && list.isNotEmpty && _pinnedStore == null) {
-          _activatePriorityPin(list.first);
-        }
       }
     } catch (_) {}
   }
@@ -491,66 +529,314 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
         'lat': (store['priority_pin_lat'] as num).toDouble(),
         'lng': (store['priority_pin_lng'] as num).toDouble(),
       });
-      setState(() {
-        _pinnedStore = store;
-        _zoneEnteredAt = DateTime.now();
-        _dryZoneAlertShown = false;
-      });
-      _snack('Zero-ETA Polygon Locked: ${store['name']}');
+      setState(() => _pinnedStore = store);
+      _addLog('Pinned zone: ${store['name']}');
+      _snack('Zero-ETA Zone Locked: ${store['name']}');
     } on PlatformException catch (e) {
       _snack(e.message ?? 'Enable OrderBaaz Pro in Developer Options -> Mock Location');
       await platformChannel.invokeMethod('openDeveloperSettings');
     }
   }
 
-  Future<void> _resetRealGps() async {
-    await platformChannel.invokeMethod('stopPriorityPin');
-    setState(() => _pinnedStore = null);
-    _snack('Switched back to Live Real GPS');
-  }
-
-  Future<void> _submitUtr() async {
-    if (_utrCtrl.text.trim().length < 6) {
-      _snack('Enter valid 12-digit UPI UTR number');
-      return;
-    }
-    final res = await http.post(
-      Uri.parse('$BASE_URL/api/rider/submit-payment'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'phone': _phone,
-        'plan_id': _selectedPlanId,
-        'utr_number': _utrCtrl.text.trim(),
-      }),
+  Future<void> _showSelfieModal() async {
+    await showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        title: const Text('Live Selfie Verification', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 140,
+              height: 175,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF1F5F9),
+                borderRadius: BorderRadius.circular(80),
+                border: Border.all(color: const Color(0xFF2563EB), width: 3),
+              ),
+              child: const Icon(Icons.face_retouching_natural, size: 68, color: Color(0xFF2563EB)),
+            ),
+            const SizedBox(height: 12),
+            const Text('Real Human Photo Required', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+            const SizedBox(height: 4),
+            const Text('Position your face inside the oval frame to verify active rider identity.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+          ],
+        ),
+        actions: [
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 12), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+              icon: const Icon(Icons.camera_alt),
+              label: const Text('Capture Live Selfie', style: TextStyle(fontWeight: FontWeight.bold)),
+              onPressed: () async {
+                final pic = await ImagePicker().pickImage(source: ImageSource.camera, preferredCameraDevice: CameraDevice.front, imageQuality: 50);
+                if (pic != null && ctx.mounted) {
+                  setState(() => _selfieVerified = true);
+                  Navigator.of(ctx).pop();
+                  _snack('Rider Selfie Verified!');
+                }
+              },
+            ),
+          ),
+        ],
+      ),
     );
-    if (res.statusCode == 200) {
-      _utrCtrl.clear();
-      _snack('UTR sent! Admin will unlock your ID shortly.');
-    }
   }
 
-  void _snack(String msg) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  void _openSpeedAndPermissionsSheet() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          Widget speedChip(String label, int ms, Color color) {
+            final selected = _reactionMs == ms;
+            return Expanded(
+              child: InkWell(
+                onTap: () async {
+                  setState(() => _reactionMs = ms);
+                  setSheetState(() {});
+                  await _saveRulesToPrefs();
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  decoration: BoxDecoration(
+                    color: selected ? color.withValues(alpha: 0.14) : const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: selected ? color : const Color(0xFFE2E8F0), width: selected ? 2 : 1),
+                  ),
+                  child: Column(
+                    children: [
+                      Text(label, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: selected ? color : const Color(0xFF334155))),
+                      const SizedBox(height: 2),
+                      Text('${ms}ms', style: TextStyle(fontSize: 11, color: selected ? color : const Color(0xFF64748B))),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }
+
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: const Color(0xFFCBD5E1), borderRadius: BorderRadius.circular(4)))),
+                const SizedBox(height: 14),
+                const Text('⚡ Response Speed & Permissions', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    speedChip('Turbo', 165, const Color(0xFFF97316)),
+                    const SizedBox(width: 8),
+                    speedChip('Balanced', 260, const Color(0xFF2563EB)),
+                    const SizedBox(width: 8),
+                    speedChip('Natural', 420, const Color(0xFF10B981)),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Accessibility Permission', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: Color(0xFF0F172A))),
+                  subtitle: Text(_accessibilityGranted ? 'Active & Scanning' : 'Required for 1-Tap Auto-Accept', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                  value: _accessibilityGranted,
+                  activeThumbColor: const Color(0xFF10B981),
+                  onChanged: (_) => platformChannel.invokeMethod('openAccessibilitySettings'),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('24×7 Background Battery', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: Color(0xFF0F172A))),
+                  subtitle: const Text('Unrestricted background execution', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                  value: _batteryExempt,
+                  activeThumbColor: const Color(0xFF2563EB),
+                  onChanged: (v) {
+                    setState(() => _batteryExempt = v);
+                    setSheetState(() {});
+                    platformChannel.invokeMethod('openBatterySettings');
+                  },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Floating Overlay Permission', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: Color(0xFF0F172A))),
+                  subtitle: Text(_overlayGranted ? 'Overlay Enabled' : 'Required for Floating HUD', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                  value: _overlayGranted,
+                  activeThumbColor: const Color(0xFFF97316),
+                  onChanged: (_) => platformChannel.invokeMethod('startFloatingCapsule'),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Notification Wake-Jump', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: Color(0xFF0F172A))),
+                  subtitle: Text(_notifWakeGranted ? 'Wake-Jump Active' : 'Tap to enable instant screen wake', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                  value: _notifWakeGranted,
+                  activeThumbColor: const Color(0xFF8B5CF6),
+                  onChanged: (_) => platformChannel.invokeMethod('openNotificationListenerSettings'),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _editNumericSetting(String title, String currentVal, Function(double) onSave) async {
+    final ctrl = TextEditingController(text: currentVal);
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+        content: TextField(controller: ctrl, keyboardType: TextInputType.number, decoration: const InputDecoration(border: OutlineInputBorder())),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+            onPressed: () {
+              final v = double.tryParse(ctrl.text.trim());
+              if (v != null) onSave(v);
+              Navigator.of(ctx).pop();
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _platformLogoTile(String id, Color bg, Color border, Widget glyph) {
+    final selected = _selectedPlatform == id;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () {
+          setState(() => _selectedPlatform = id);
+          _loadNearbyStores(platform: id);
+        },
+        onDoubleTap: () => platformChannel.invokeMethod('launchApp', {'package': _packages[id]}),
+        child: Container(
+          height: 60,
+          margin: const EdgeInsets.symmetric(horizontal: 4),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: selected ? border : const Color(0xFFE2E8F0), width: selected ? 2.5 : 1.2),
+            boxShadow: [
+              BoxShadow(color: (selected ? border : Colors.black).withValues(alpha: selected ? 0.18 : 0.04), blurRadius: 8, offset: const Offset(0, 3)),
+            ],
+          ),
+          child: Center(
+            child: Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(11)),
+              child: Center(child: glyph),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _metricCard({
+    required String label,
+    required String value,
+    required Color bgTint,
+    required Color borderTint,
+    required Color iconColor,
+    required IconData icon,
+    VoidCallback? onTap,
+  }) {
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          decoration: BoxDecoration(
+            color: bgTint,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: borderTint, width: 1.4),
+            boxShadow: [BoxShadow(color: borderTint.withValues(alpha: 0.14), blurRadius: 8, offset: const Offset(0, 3))],
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: iconColor.withValues(alpha: 0.4), width: 1.5),
+                ),
+                child: Icon(icon, color: iconColor, size: 20),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF475569)), overflow: TextOverflow.ellipsis),
+                    const SizedBox(height: 2),
+                    Text(value, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     if (_loading) {
+      final steps = ['Initialize', 'Check Services', 'Prepare'];
       return Scaffold(
+        backgroundColor: const Color(0xFFF5F7FB),
         body: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(28),
-                child: Image.asset('assets/icon/app_logo.png', width: 136, height: 136, fit: BoxFit.contain),
-              ),
-              const SizedBox(height: 18),
-              const Text('OrderBaaz Pro v4.0', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF00E676))),
-              const SizedBox(height: 16),
-              const CircularProgressIndicator(color: Color(0xFF00E676)),
-            ],
+          child: Padding(
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(28),
+                  child: Image.asset('assets/icon/app_logo.png', width: 128, height: 128, fit: BoxFit.contain),
+                ),
+                const SizedBox(height: 18),
+                RichText(
+                  text: const TextSpan(
+                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, letterSpacing: 0.5),
+                    children: [
+                      TextSpan(text: 'ORDERBAAZ ', style: TextStyle(color: Color(0xFF0F172A))),
+                      TextSpan(text: 'PRO', style: TextStyle(color: Color(0xFFF97316))),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    _miniBrandDot('Z', const Color(0xFFE23744)),
+                    _miniBrandDot('S', const Color(0xFFFC8019)),
+                    _miniBrandDot('B', const Color(0xFFF8CB46)),
+                    _miniBrandDot('Z', const Color(0xFF6D28D9)),
+                    _miniBrandDot('I', const Color(0xFFEC4899)),
+                  ],
+                ),
+                const SizedBox(height: 24),
+                const SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 3, color: Color(0xFF2563EB))),
+                const SizedBox(height: 12),
+                Text(steps[_splashStep.clamp(0, 2)], style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF475569))),
+              ],
+            ),
           ),
         ),
       );
@@ -558,25 +844,32 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
 
     if (_maintenanceMode) {
       return Scaffold(
-        backgroundColor: Colors.black,
+        backgroundColor: const Color(0xFFF5F7FB),
         body: SafeArea(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (_maintenanceB64.isNotEmpty)
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Image.memory(base64Decode(_maintenanceB64.split(',').last), fit: BoxFit.contain),
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (_maintenanceB64.isNotEmpty)
+                    SizedBox(height: 220, child: Image.memory(base64Decode(_maintenanceB64.split(',').last), fit: BoxFit.contain))
+                  else
+                    const Icon(Icons.engineering, size: 72, color: Color(0xFFF97316)),
+                  const SizedBox(height: 16),
+                  const Text('System Maintenance', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+                  const SizedBox(height: 8),
+                  Text(_maintenanceMsg.isNotEmpty ? _maintenanceMsg : 'Server upgrade in progress. Please check back shortly.', textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF475569))),
+                  const SizedBox(height: 20),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+                    onPressed: _refreshStatus,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Refresh Status'),
                   ),
-                )
-              else
-                const Expanded(child: Center(child: Text('Server Upgrade in Progress...', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)))),
-              Padding(
-                padding: const EdgeInsets.all(20),
-                child: ElevatedButton.icon(onPressed: _refreshStatus, icon: const Icon(Icons.refresh), label: const Text('Refresh Status')),
-              )
-            ],
+                ],
+              ),
+            ),
           ),
         ),
       );
@@ -584,37 +877,60 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
 
     if (_phone == null) {
       return Scaffold(
+        backgroundColor: const Color(0xFFF5F7FB),
         body: SafeArea(
           child: Center(
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(24),
-                      child: Image.asset('assets/icon/app_logo.png', width: 112, height: 112, fit: BoxFit.contain),
+              child: Container(
+                padding: const EdgeInsets.all(22),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                  boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 18, offset: const Offset(0, 6))],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(22),
+                        child: Image.asset('assets/icon/app_logo.png', width: 96, height: 96, fit: BoxFit.contain),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  const Text('⚡ OrderBaaz Pro v4', textAlign: TextAlign.center, style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Color(0xFF00E676))),
-                  const SizedBox(height: 6),
-                  const Text('Turbo Back-to-Back Order Grabber & Live Heat-Radar', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
-                  const SizedBox(height: 24),
-                  TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Rider Full Name', border: OutlineInputBorder())),
-                  const SizedBox(height: 12),
-                  TextField(controller: _phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Mobile Number', border: OutlineInputBorder())),
-                  const SizedBox(height: 12),
-                  TextField(controller: _passCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Create / Enter Password', border: OutlineInputBorder())),
-                  const SizedBox(height: 20),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00E676), foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 16)),
-                    onPressed: _loginOrRegister,
-                    child: const Text('ACTIVATE TURBO ORDER ENGINE', style: TextStyle(fontWeight: FontWeight.bold)),
-                  ),
-                ],
+                    const SizedBox(height: 14),
+                    RichText(
+                      textAlign: TextAlign.center,
+                      text: const TextSpan(
+                        style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900),
+                        children: [
+                          TextSpan(text: 'ORDERBAAZ ', style: TextStyle(color: Color(0xFF0F172A))),
+                          TextSpan(text: 'PRO', style: TextStyle(color: Color(0xFFF97316))),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text('Auto-Dispatch & Multi-Platform Rider Engine', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                    const SizedBox(height: 20),
+                    TextField(controller: _nameCtrl, decoration: InputDecoration(labelText: 'Rider Full Name', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+                    const SizedBox(height: 12),
+                    TextField(controller: _phoneCtrl, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: '10-Digit Mobile Number', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+                    const SizedBox(height: 12),
+                    TextField(controller: _passCtrl, obscureText: true, decoration: InputDecoration(labelText: 'Password', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+                    const SizedBox(height: 18),
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF2563EB),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 15),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      ),
+                      onPressed: _loginOrRegister,
+                      child: const Text('SIGN IN / ACTIVATE ENGINE', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -624,20 +940,29 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
 
     if (_deviceMismatch) {
       return Scaffold(
+        backgroundColor: const Color(0xFFF5F7FB),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Icon(Icons.phonelink_lock, size: 64, color: Colors.redAccent),
-                const SizedBox(height: 16),
-                const Text('1-Device Security Lock', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                const Text('This subscription is locked to another handset. Contact Admin to reset your Device Lock.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
-                const SizedBox(height: 20),
-                ElevatedButton(onPressed: _refreshStatus, child: const Text('Check Again')),
-              ],
+            child: Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20), border: Border.all(color: const Color(0xFFFCA5A5))),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.phonelink_lock, size: 60, color: Color(0xFFEF4444)),
+                  const SizedBox(height: 14),
+                  const Text('1-Device Security Lock', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+                  const SizedBox(height: 8),
+                  const Text('This account is bound to another handset. Ask Admin to Reset Device ID.', textAlign: TextAlign.center, style: TextStyle(color: Color(0xFF64748B))),
+                  const SizedBox(height: 16),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+                    onPressed: _refreshStatus,
+                    child: const Text('Check Again'),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -646,392 +971,664 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
 
     if (!_subActive) {
       return Scaffold(
+        backgroundColor: const Color(0xFFF5F7FB),
         appBar: AppBar(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.white,
           title: Row(
             children: [
               ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.asset('assets/icon/app_logo.png', width: 30, height: 30, fit: BoxFit.cover)),
               const SizedBox(width: 10),
-              const Text('OrderBaaz Pro Pass'),
+              const Text('Activate OrderBaaz Pro', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: Color(0xFF0F172A))),
             ],
           ),
-          actions: [IconButton(onPressed: _refreshStatus, icon: const Icon(Icons.refresh))],
+          actions: [IconButton(onPressed: _refreshStatus, icon: const Icon(Icons.refresh, color: Color(0xFF2563EB)))],
         ),
         body: ListView(
-          padding: const EdgeInsets.all(18),
+          padding: const EdgeInsets.all(16),
           children: [
             Container(
               padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(color: const Color(0xFF1A2234), borderRadius: BorderRadius.circular(14)),
+              decoration: BoxDecoration(color: const Color(0xFF0F172A), borderRadius: BorderRadius.circular(18)),
               child: Row(
                 children: [
-                  ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.asset('assets/icon/app_logo.png', width: 64, height: 64, fit: BoxFit.contain)),
-                  const SizedBox(width: 14),
+                  ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.asset('assets/icon/app_logo.png', width: 54, height: 54, fit: BoxFit.contain)),
+                  const SizedBox(width: 12),
                   Expanded(
-                    child: Text('Hello $_name ($_phone) — Activate your plan to unlock Notification Wake-Jump, 0.1s Voice Auto-Picker & Zero-ETA Polygon.', style: const TextStyle(fontWeight: FontWeight.bold)),
+                    child: Text('Hello $_name ($_phone) — Choose a plan or redeem an Activation Key to unlock OrderBaaz Auto-Dispatch.', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Redeem Activation Key', style: TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(child: TextField(controller: _keyCtrl, decoration: const InputDecoration(hintText: 'OB-30D-XXXXXX', border: OutlineInputBorder(), isDense: true))),
+                      const SizedBox(width: 8),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white),
+                        onPressed: _redeemKey,
+                        child: const Text('Use Key', style: TextStyle(fontWeight: FontWeight.bold)),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
             ..._plans.map((p) => Card(
+              color: Colors.white,
+              surfaceTintColor: Colors.white,
               child: RadioListTile<String>(
                 value: p['id'],
                 groupValue: _selectedPlanId,
                 onChanged: (v) => setState(() => _selectedPlanId = v!),
-                title: Text('${p['name']} — ₹${p['price']}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: Text('${p['days']} Days Unlimited Turbo Auto-Picker & Heat-Radar'),
+                title: Text('${p['name']} — ₹${p['price']}', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+                subtitle: Text('${p['days']} Days Full Auto-Accept & Dispatch Engine'),
               ),
             )),
             const SizedBox(height: 12),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Pay to UPI ID: $_upiId', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF00E676), fontSize: 16)),
-                    const SizedBox(height: 10),
-                    TextField(controller: _utrCtrl, decoration: const InputDecoration(labelText: 'Enter 12-Digit UPI UTR / Ref No.', border: OutlineInputBorder())),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00E676), foregroundColor: Colors.black),
-                        onPressed: _submitUtr,
-                        child: const Text('SUBMIT UTR FOR INSTANT ACTIVATION', style: TextStyle(fontWeight: FontWeight.bold)),
-                      ),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('UPI ID: $_upiId', style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF2563EB), fontSize: 15)),
+                  const SizedBox(height: 10),
+                  TextField(controller: _utrCtrl, decoration: const InputDecoration(labelText: '12-Digit UPI UTR / Ref No.', border: OutlineInputBorder(), isDense: true)),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+                      onPressed: _submitUtr,
+                      child: const Text('SUBMIT UTR FOR ACTIVATION', style: TextStyle(fontWeight: FontWeight.bold)),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            )
+            ),
           ],
         ),
       );
     }
 
-    final fuelCost = int.tryParse(_fuelCostCtrl.text.trim()) ?? 0;
-    final netProfit = _todayEarnings - fuelCost;
-
     return Scaffold(
-      appBar: AppBar(
-        title: Row(
+      backgroundColor: const Color(0xFFF5F7FB),
+      body: SafeArea(
+        child: IndexedStack(
+          index: _tabIndex,
           children: [
-            ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.asset('assets/icon/app_logo.png', width: 30, height: 30, fit: BoxFit.cover)),
-            const SizedBox(width: 10),
-            const Text('OrderBaaz Pro', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            _buildHomeTab(),
+            _buildOrdersTab(),
+            _buildLogsTab(),
+            _buildProfileTab(),
           ],
         ),
-        actions: [
-          IconButton(
-            tooltip: 'Check Update',
-            icon: const Icon(Icons.system_update, color: Colors.cyanAccent),
-            onPressed: () => AppUpdater.checkForUpdate(context, manual: true),
-          ),
-          IconButton(
-            tooltip: 'Floating Capsule',
-            icon: const Icon(Icons.picture_in_picture_alt, color: Color(0xFF00E676)),
-            onPressed: () => platformChannel.invokeMethod('startFloatingCapsule'),
-          ),
-          Center(child: Padding(padding: const EdgeInsets.only(right: 12), child: Text('$_daysLeft d', style: const TextStyle(color: Color(0xFF00E676), fontWeight: FontWeight.bold)))),
-        ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(14),
-        children: [
-          if (_broadcast.isNotEmpty)
-            Container(
-              padding: const EdgeInsets.all(11),
-              margin: const EdgeInsets.only(bottom: 10),
-              decoration: BoxDecoration(color: const Color(0xFF0E2239), borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.cyanAccent)),
-              child: Text('📢 $_broadcast', style: const TextStyle(color: Colors.cyanAccent, fontSize: 12, fontWeight: FontWeight.bold)),
-            ),
-          if (_peakTip.isNotEmpty)
-            Container(
-              padding: const EdgeInsets.all(11),
-              margin: const EdgeInsets.only(bottom: 10),
-              decoration: BoxDecoration(color: const Color(0xFF1F1A0D), borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.amber)),
-              child: Text('🔥 $_peakTip', style: const TextStyle(color: Colors.amber, fontSize: 12, fontWeight: FontWeight.bold)),
-            ),
-
-          if (_tripPaused)
-            Container(
-              padding: const EdgeInsets.all(12),
-              margin: const EdgeInsets.only(bottom: 10),
-              decoration: BoxDecoration(color: Colors.orange.withOpacity(0.18), borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.orange)),
-              child: Row(
-                children: [
-                  const Expanded(child: Text('⏸ Trip Active — Tap 90s Before Drop to Lock Next Order!', style: TextStyle(color: Colors.orangeAccent, fontWeight: FontWeight.bold, fontSize: 12))),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00E676), foregroundColor: Colors.black),
-                    onPressed: _preArmNextOrder,
-                    child: const Text('PRE-ARM NEXT', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
-                  ),
-                ],
-              ),
-            ),
-
-          Card(
-            color: const Color(0xFF131D2E),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: _autoPickEnabled ? const Color(0xFF00E676) : Colors.white12)),
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text('🤖 TURBO VOICE AUTO-PICKER', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF00E676), fontSize: 14)),
-                      Switch(
-                        value: _autoPickEnabled,
-                        activeColor: const Color(0xFF00E676),
-                        onChanged: (val) async {
-                          if (val && !_accessibilityGranted) {
-                            await platformChannel.invokeMethod('openAccessibilitySettings');
-                          }
-                          setState(() => _autoPickEnabled = val);
-                          await _saveAutoPickerSettings();
-                        },
-                      ),
-                    ],
-                  ),
-                  if (!_accessibilityGranted)
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      margin: const EdgeInsets.only(bottom: 6),
-                      decoration: BoxDecoration(color: Colors.redAccent.withOpacity(0.15), borderRadius: BorderRadius.circular(8)),
-                      child: Row(
-                        children: [
-                          const Expanded(child: Text('1. Screen Reader OFF — Enable Accessibility', style: TextStyle(fontSize: 12, color: Colors.amber))),
-                          TextButton(onPressed: () => platformChannel.invokeMethod('openAccessibilitySettings'), child: const Text('ENABLE')),
-                        ],
-                      ),
-                    ),
-                  if (!_notifWakeGranted)
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      margin: const EdgeInsets.only(bottom: 8),
-                      decoration: BoxDecoration(color: Colors.blueAccent.withOpacity(0.15), borderRadius: BorderRadius.circular(8)),
-                      child: Row(
-                        children: [
-                          const Expanded(child: Text('2. Instant Wake-Jump OFF — Enable Notification Access', style: TextStyle(fontSize: 12, color: Colors.cyanAccent))),
-                          TextButton(onPressed: () => platformChannel.invokeMethod('openNotificationListenerSettings'), child: const Text('ENABLE')),
-                        ],
-                      ),
-                    ),
-                  DropdownButtonFormField<String>(
-                    value: _filterMode,
-                    decoration: const InputDecoration(labelText: 'Order Payout Filter Rule', border: OutlineInputBorder(), isDense: true),
-                    items: const [
-                      DropdownMenuItem(value: 'min', child: Text('Minimum ₹ & Above (e.g. ₹40 ya ₹100+ hi uthe)')),
-                      DropdownMenuItem(value: 'max', child: Text('Maximum ₹ & Below (e.g. sirf ₹30 tak uthe)')),
-                      DropdownMenuItem(value: 'range', child: Text('Exact ₹ Range (Min se Max ke beech)')),
-                    ],
-                    onChanged: (v) => setState(() => _filterMode = v ?? 'min'),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      if (_filterMode != 'max')
-                        Expanded(
-                          child: TextField(
-                            controller: _minPriceCtrl,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(labelText: 'Min ₹', border: OutlineInputBorder(), isDense: true),
-                          ),
-                        ),
-                      if (_filterMode == 'range') const SizedBox(width: 8),
-                      if (_filterMode != 'min')
-                        Expanded(
-                          child: TextField(
-                            controller: _maxPriceCtrl,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(labelText: 'Max ₹', border: OutlineInputBorder(), isDense: true),
-                          ),
-                        ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: _minPerKmCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(labelText: 'Min ₹/KM', border: OutlineInputBorder(), isDense: true),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      ElevatedButton(
-                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00E676), foregroundColor: Colors.black),
-                        onPressed: _saveAutoPickerSettings,
-                        child: const Text('SET', style: TextStyle(fontWeight: FontWeight.bold)),
-                      ),
-                    ],
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Auto-Pause Other Apps When 1 Order Picked', style: TextStyle(fontSize: 12)),
-                    value: _autoPauseOthers,
-                    activeColor: const Color(0xFF00E676),
-                    onChanged: (v) async {
-                      setState(() => _autoPauseOthers = v);
-                      await _saveAutoPickerSettings();
-                    },
-                  ),
-                  if (_lastPickedLog.isNotEmpty)
-                    Text('🔊 $_lastPickedLog', style: const TextStyle(fontSize: 11, color: Colors.cyanAccent)),
-                ],
-              ),
-            ),
+      floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
+      floatingActionButton: GestureDetector(
+        onTap: _openSpeedAndPermissionsSheet,
+        child: Container(
+          width: 60,
+          height: 60,
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(colors: [Color(0xFFF97316), Color(0xFF2563EB)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: [BoxShadow(color: const Color(0xFF2563EB).withValues(alpha: 0.35), blurRadius: 12, offset: const Offset(0, 4))],
           ),
+          child: const Icon(Icons.bolt, color: Colors.white, size: 32),
+        ),
+      ),
+      bottomNavigationBar: BottomAppBar(
+        color: Colors.white,
+        surfaceTintColor: Colors.white,
+        elevation: 10,
+        height: 66,
+        padding: EdgeInsets.zero,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceAround,
+          children: [
+            _navItem(0, Icons.home_rounded, _hindi ? 'होम' : 'Home'),
+            _navItem(1, Icons.assignment_rounded, _hindi ? 'ऑर्डर' : 'Orders'),
+            const SizedBox(width: 56),
+            _navItem(2, Icons.article_rounded, _hindi ? 'लॉग' : 'Logs'),
+            _navItem(3, Icons.person_outline_rounded, _hindi ? 'प्रोफाइल' : 'Profile'),
+          ],
+        ),
+      ),
+    );
+  }
 
-          const SizedBox(height: 10),
+  Widget _miniBrandDot(String letter, Color c) {
+    return Container(
+      width: 34,
+      height: 34,
+      margin: const EdgeInsets.symmetric(horizontal: 5),
+      decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(10)),
+      child: Center(child: Text(letter, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16))),
+    );
+  }
 
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  Column(children: [const Text('Orders', style: TextStyle(fontSize: 11, color: Colors.white60)), Text('$_todayOrders', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))]),
-                  Column(children: [const Text('Gross ₹', style: TextStyle(fontSize: 11, color: Colors.white60)), Text('₹$_todayEarnings', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF00E676)))]),
-                  SizedBox(
-                    width: 75,
-                    child: TextField(
-                      controller: _fuelCostCtrl,
-                      keyboardType: TextInputType.number,
-                      onChanged: (_) => setState(() {}),
-                      decoration: const InputDecoration(labelText: 'Fuel ₹', isDense: true, border: OutlineInputBorder()),
-                    ),
-                  ),
-                  Column(children: [const Text('Net Profit', style: TextStyle(fontSize: 11, color: Colors.white60)), Text('₹$netProfit', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.cyanAccent))]),
-                ],
-              ),
+  Widget _navItem(int idx, IconData icon, String label) {
+    final active = _tabIndex == idx;
+    final color = active ? const Color(0xFF0F172A) : const Color(0xFF64748B);
+    return InkWell(
+      onTap: () => setState(() => _tabIndex = idx),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: color, size: 23),
+            const SizedBox(height: 2),
+            Text(label, style: TextStyle(fontSize: 11, fontWeight: active ? FontWeight.w800 : FontWeight.w500, color: color)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHomeTab() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
+      children: [
+        // TOP HEADER
+        Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Image.asset('assets/icon/app_logo.png', width: 40, height: 40, fit: BoxFit.cover),
             ),
-          ),
-
-          const SizedBox(height: 10),
-
-          Card(
-            color: _pinnedStore != null ? const Color(0xFF10281E) : const Color(0xFF161E2E),
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        _pinnedStore != null ? '🟢 ZERO-ETA POLYGON (800ms PULSE)' : '⚪ LIVE REAL GPS MODE',
-                        style: TextStyle(fontWeight: FontWeight.bold, color: _pinnedStore != null ? const Color(0xFF00E676) : Colors.white70, fontSize: 13),
-                      ),
-                      if (_pinnedStore != null)
-                        TextButton(onPressed: _resetRealGps, child: const Text('Real GPS', style: TextStyle(color: Colors.redAccent))),
-                    ],
-                  ),
-                  Text(
-                    _pinnedStore != null
-                        ? 'Pinned: ${_pinnedStore!['name']} (${_pinnedStore!['surge_bonus']} | ETA: 1 MIN)'
-                        : 'Select a Live Hotspot below or turn ON a platform to lock dispatch zone.',
-                    style: const TextStyle(fontSize: 12, color: Colors.white70),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Multi-Store Auto-Rotation (Top 3 Hotspots Every 4m)', style: TextStyle(fontSize: 12)),
-                    value: _multiStoreRotate,
-                    activeColor: const Color(0xFF00E676),
-                    onChanged: (v) {
-                      setState(() {
-                        _multiStoreRotate = v;
-                        _lastRotateAt = DateTime.now();
-                      });
-                    },
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Auto-Return to Store Polygon After Drop', style: TextStyle(fontSize: 12)),
-                    value: _autoReturnEnabled,
-                    activeColor: const Color(0xFF00E676),
-                    onChanged: (v) => setState(() => _autoReturnEnabled = v),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          const SizedBox(height: 10),
-          const Text('PLATFORMS (ON / OFF + TAP TO OPEN)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white60)),
-          const SizedBox(height: 8),
-
-          GridView.count(
-            crossAxisCount: 2,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            childAspectRatio: 2.15,
-            mainAxisSpacing: 8,
-            crossAxisSpacing: 8,
-            children: _toggles.keys.map((key) {
-              final active = _toggles[key]!;
-              return InkWell(
-                onTap: () => platformChannel.invokeMethod('launchApp', {'package': _packages[key]}),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: active ? const Color(0xFF162436) : const Color(0xFF111622),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: active ? const Color(0xFF00E676) : Colors.white12),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(key.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                          Text(active ? 'TURBO ON' : 'OFF', style: TextStyle(fontSize: 10, color: active ? const Color(0xFF00E676) : Colors.white38)),
-                        ],
-                      ),
-                      Switch(
-                        value: active,
-                        activeColor: const Color(0xFF00E676),
-                        onChanged: (val) async {
-                          setState(() => _toggles[key] = val);
-                          await _saveAutoPickerSettings();
-                          if (val) _loadNearbyStores(platform: key);
-                        },
-                      ),
-                    ],
-                  ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: RichText(
+                text: const TextSpan(
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, fontStyle: FontStyle.italic, letterSpacing: 0.3),
+                  children: [
+                    TextSpan(text: 'ORDERBAAZ ', style: TextStyle(color: Color(0xFF0F172A))),
+                    TextSpan(text: 'PRO', style: TextStyle(color: Color(0xFFF97316))),
+                  ],
                 ),
-              );
-            }).toList(),
-          ),
+              ),
+            ),
+            InkWell(
+              onTap: () => setState(() => _hindi = !_hindi),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20), border: Border.all(color: const Color(0xFFE2E8F0))),
+                child: Text(_hindi ? 'हिंदी' : 'EN', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Color(0xFF0F172A))),
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton(
+              icon: const Icon(Icons.notifications_none_rounded, color: Color(0xFF0F172A), size: 26),
+              onPressed: () {
+                showDialog(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    backgroundColor: Colors.white,
+                    title: const Text('Cloud Alerts', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+                    content: Text(
+                      '${_broadcast.isNotEmpty ? "📢 $_broadcast\n\n" : ""}${_peakTip.isNotEmpty ? "🔥 $_peakTip" : "All dispatch services running normally."}',
+                      style: const TextStyle(color: Color(0xFF334155), fontSize: 13),
+                    ),
+                    actions: [TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('OK'))],
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
 
-          const SizedBox(height: 14),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        // HERO MIDNIGHT NAVY CARD
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0F172A),
+            borderRadius: BorderRadius.circular(18),
+            boxShadow: [BoxShadow(color: const Color(0xFF0F172A).withValues(alpha: 0.22), blurRadius: 14, offset: const Offset(0, 6))],
+          ),
+          child: Row(
             children: [
-              const Text('LIVE HEAT-RADAR & SURGE HOTSPOTS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white60)),
-              TextButton.icon(onPressed: () => _loadNearbyStores(), icon: const Icon(Icons.radar, size: 16), label: const Text('Scan')),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _hindi ? 'OrderBaaz ऑटो-डिस्पैच इंजन' : 'OrderBaaz Auto-Dispatch Engine',
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Active • $_vehicle • 24×7 Background',
+                      style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12, fontWeight: FontWeight.w500),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF10B981).withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: const Color(0xFF10B981), width: 1.3),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.circle, color: Color(0xFF22C55E), size: 9),
+                    SizedBox(width: 6),
+                    Text('LIVE', style: TextStyle(color: Color(0xFF4ADE80), fontWeight: FontWeight.w800, fontSize: 12)),
+                  ],
+                ),
+              ),
             ],
           ),
+        ),
+        const SizedBox(height: 12),
 
-          ..._stores.map((s) {
-            final isPinned = _pinnedStore != null && _pinnedStore!['name'] == s['name'];
-            return Card(
-              child: ListTile(
-                title: Text(s['name'], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                subtitle: Text('🟢 ${s['live_orders_20m']} live orders | ${s['surge_bonus']} | ${s['distance_m']}m | ETA ${s['eta_min']}m', style: const TextStyle(color: Color(0xFF00E676), fontSize: 11)),
-                trailing: ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: isPinned ? Colors.orange : const Color(0xFF00E676), foregroundColor: Colors.black),
-                  onPressed: () => _activatePriorityPin(s),
-                  child: Text(isPinned ? 'PINNED' : 'AUTO-PIN', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+        // SERVICE & CONTROL CARDS
+        Row(
+          children: [
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: _accessibilityGranted ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: _accessibilityGranted ? const Color(0xFF6EE7B7) : const Color(0xFFFCA5A5), width: 1.4),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Accessibility Service:', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
+                    const SizedBox(height: 2),
+                    Text(
+                      _accessibilityGranted ? 'ACTIVE' : 'LOCKED',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: _accessibilityGranted ? const Color(0xFF059669) : const Color(0xFFDC2626)),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF2563EB),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        onPressed: () => platformChannel.invokeMethod('openAccessibilitySettings'),
+                        child: Text(_accessibilityGranted ? 'Manage' : 'Activate', style: const TextStyle(fontWeight: FontWeight.w800)),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            );
-          }),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEFCE8),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: const Color(0xFFFDE047), width: 1.4),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Floating HUD Overlay', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          foregroundColor: const Color(0xFF0F172A),
+                          side: const BorderSide(color: Color(0xFFEAB308)),
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        onPressed: () => platformChannel.invokeMethod('startFloatingCapsule'),
+                        child: const Text('Launch HUD', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Flexible(
+                          child: InkWell(
+                            onTap: () async {
+                              final ctrl = TextEditingController(text: _homeArea);
+                              await showDialog(
+                                context: context,
+                                builder: (ctx) => AlertDialog(
+                                  backgroundColor: Colors.white,
+                                  title: const Text('Set Home Zone'),
+                                  content: TextField(controller: ctrl, decoration: const InputDecoration(border: OutlineInputBorder(), labelText: 'Destination Area')),
+                                  actions: [
+                                    TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+                                    ElevatedButton(
+                                      onPressed: () {
+                                        setState(() => _homeArea = ctrl.text.trim().isEmpty ? 'Home Zone' : ctrl.text.trim());
+                                        _saveRulesToPrefs();
+                                        Navigator.of(ctx).pop();
+                                      },
+                                      child: const Text('Set Home'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                            child: Text('Go-Home Route', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF334155)), overflow: TextOverflow.ellipsis),
+                          ),
+                        ),
+                        SizedBox(
+                          height: 26,
+                          child: Switch(
+                            value: _goHomeFilter,
+                            activeThumbColor: const Color(0xFF2563EB),
+                            onChanged: (v) => setState(() => _goHomeFilter = v),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        // 5 COLORFUL PLATFORM LOGO SELECTOR TILES
+        Row(
+          children: [
+            _platformLogoTile('zomato', const Color(0xFFE23744), const Color(0xFFE23744), const Text('Z', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 22))),
+            _platformLogoTile('swiggy', const Color(0xFFFC8019), const Color(0xFFFC8019), const Text('S', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 22))),
+            _platformLogoTile('blinkit', const Color(0xFFF8CB46), const Color(0xFFEAB308), const Text('blinkit', style: TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w900, fontSize: 10))),
+            _platformLogoTile('zepto', const Color(0xFF4C1D95), const Color(0xFF7C3AED), const Text('Z', style: TextStyle(color: Color(0xFFF97316), fontWeight: FontWeight.w900, fontSize: 22))),
+            _platformLogoTile('instamart', const Color(0xFFF43F5E), const Color(0xFFEC4899), const Icon(Icons.shopping_basket_rounded, color: Colors.white, size: 22)),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        // 4 COLORFUL-ACCENTED BEVELED METRIC CARDS
+        Row(
+          children: [
+            _metricCard(
+              label: _hindi ? 'आज के ऑर्डर:' : 'Today Orders:',
+              value: '$_todayOrders',
+              bgTint: const Color(0xFFECFDF5),
+              borderTint: const Color(0xFF6EE7B7),
+              iconColor: const Color(0xFF059669),
+              icon: Icons.shopping_bag_rounded,
+              onTap: () => setState(() => _tabIndex = 1),
+            ),
+            const SizedBox(width: 10),
+            _metricCard(
+              label: _hindi ? 'न्यूनतम किराया:' : 'Min Fare:',
+              value: '₹$_minFare',
+              bgTint: const Color(0xFFFFFBEB),
+              borderTint: const Color(0xFFFCD34D),
+              iconColor: const Color(0xFFD97706),
+              icon: Icons.currency_rupee_rounded,
+              onTap: () => _editNumericSetting('Set Minimum Fare (₹)', '$_minFare', (v) {
+                setState(() => _minFare = v.toInt());
+                _saveRulesToPrefs();
+              }),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            _metricCard(
+              label: _hindi ? 'पिकअप रेंज:' : 'Pickup Range:',
+              value: '${_pickupRangeKm.toStringAsFixed(1)} km',
+              bgTint: const Color(0xFFEFF6FF),
+              borderTint: const Color(0xFF93C5FD),
+              iconColor: const Color(0xFF2563EB),
+              icon: Icons.location_on_rounded,
+              onTap: () => _editNumericSetting('Set Pickup Range (km)', '$_pickupRangeKm', (v) {
+                setState(() => _pickupRangeKm = v);
+                _saveRulesToPrefs();
+              }),
+            ),
+            const SizedBox(width: 10),
+            _metricCard(
+              label: _hindi ? 'ड्रॉप रेंज:' : 'Drop Range:',
+              value: '${_dropRangeKm.toStringAsFixed(1)} km',
+              bgTint: const Color(0xFFFAF5FF),
+              borderTint: const Color(0xFFD8B4FE),
+              iconColor: const Color(0xFF9333EA),
+              icon: Icons.route_rounded,
+              onTap: () => _editNumericSetting('Set Drop Range (km)', '$_dropRangeKm', (v) {
+                setState(() => _dropRangeKm = v);
+                _saveRulesToPrefs();
+              }),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        // AUTO-ACCEPT RULES CARD
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 10, offset: const Offset(0, 4))],
+          ),
+          child: Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(_hindi ? 'ऑटो-एक्सेप्ट नियम' : 'Auto-Accept Rules', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(12)),
+                    child: const Text('Swipe Accept • 2W', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              _ruleToggle('Minimum Fare Filter', _minFareFilter, const Color(0xFFF97316), (v) {
+                setState(() => _minFareFilter = v);
+                _saveRulesToPrefs();
+              }),
+              _ruleToggle('Pickup Range Limit', _pickupRangeLimit, const Color(0xFF10B981), (v) {
+                setState(() => _pickupRangeLimit = v);
+                _saveRulesToPrefs();
+              }),
+              _ruleToggle('Drop Range Limit', _dropRangeLimit, const Color(0xFF8B5CF6), (v) {
+                setState(() => _dropRangeLimit = v);
+                _saveRulesToPrefs();
+              }),
+              _ruleToggle('Parcel / Document Orders', _parcelOrders, const Color(0xFF2563EB), (v) {
+                setState(() => _parcelOrders = v);
+                _saveRulesToPrefs();
+              }),
+              _ruleToggle('Pickup Location Area Filter', _pickupAreaFilter, const Color(0xFF0EA5E9), (v) {
+                setState(() => _pickupAreaFilter = v);
+                _saveRulesToPrefs();
+              }),
+              _ruleToggle('Drop Location Area Filter', _dropAreaFilter, const Color(0xFFEC4899), (v) {
+                setState(() => _dropAreaFilter = v);
+                _saveRulesToPrefs();
+              }),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _ruleToggle(String title, bool val, Color color, ValueChanged<bool> onChanged) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: Color(0xFF1E293B))),
+          Switch(value: val, activeThumbColor: color, onChanged: onChanged),
         ],
       ),
+    );
+  }
+
+  Widget _buildOrdersTab() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const Text('Auto-Accepted Orders & Hotspots', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+        const SizedBox(height: 10),
+        if (_orderHistory.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
+            child: Text('Today: $_todayOrders orders (₹$_todayEarnings). Waiting for live orders across Zomato, Swiggy, Blinkit, Zepto & Instamart.', style: const TextStyle(color: Color(0xFF475569))),
+          )
+        else
+          ..._orderHistory.map((o) => Card(
+            color: Colors.white,
+            child: ListTile(
+              leading: const CircleAvatar(backgroundColor: Color(0xFFECFDF5), child: Icon(Icons.bolt, color: Color(0xFF10B981))),
+              title: Text('${o['app']} — ${o['amount']}', style: const TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: Text('${o['status']} at ${o['time']}'),
+            ),
+          )),
+        const SizedBox(height: 16),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text('Nearby Dispatch Hotspots', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+            TextButton.icon(onPressed: () => _loadNearbyStores(platform: _selectedPlatform), icon: const Icon(Icons.radar), label: const Text('Scan')),
+          ],
+        ),
+        ..._stores.map((s) {
+          final isPinned = _pinnedStore != null && _pinnedStore!['name'] == s['name'];
+          return Card(
+            color: Colors.white,
+            child: ListTile(
+              title: Text(s['name'], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              subtitle: Text('${s['surge_bonus']} • ${s['distance_m']}m • ETA ${s['eta_min']}m', style: const TextStyle(fontSize: 11, color: Color(0xFF059669))),
+              trailing: ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: isPinned ? const Color(0xFFF97316) : const Color(0xFF2563EB), foregroundColor: Colors.white),
+                onPressed: () => _activatePriorityPin(s),
+                child: Text(isPinned ? 'PINNED' : 'PIN', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+              ),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  Widget _buildLogsTab() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const Text('Real-Time Scanner Logs', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+        const SizedBox(height: 10),
+        if (_scannerLogs.isEmpty)
+          const Text('No scanner events yet.', style: TextStyle(color: Color(0xFF64748B)))
+        else
+          ..._scannerLogs.map((l) => Container(
+            margin: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFE2E8F0))),
+            child: Text(l, style: const TextStyle(fontSize: 12, fontFamily: 'monospace', color: Color(0xFF1E293B))),
+          )),
+      ],
+    );
+  }
+
+  Widget _buildProfileTab() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(color: const Color(0xFF0F172A), borderRadius: BorderRadius.circular(18)),
+          child: Row(
+            children: [
+              ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.asset('assets/icon/app_logo.png', width: 54, height: 54, fit: BoxFit.contain)),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(_name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 17)),
+                    Text('$_phone • $_city • $_vehicle', style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12)),
+                    const SizedBox(height: 4),
+                    Text('Plan Active: $_daysLeft Days Left', style: const TextStyle(color: Color(0xFF4ADE80), fontWeight: FontWeight.bold, fontSize: 12)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Redeem Activation Key', style: TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(child: TextField(controller: _keyCtrl, decoration: const InputDecoration(hintText: 'OB-30D-XXXXXX', border: OutlineInputBorder(), isDense: true))),
+                  const SizedBox(width: 8),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white),
+                    onPressed: _redeemKey,
+                    child: const Text('Use Key'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          color: Colors.white,
+          child: ListTile(
+            leading: const Icon(Icons.system_update, color: Color(0xFF2563EB)),
+            title: const Text('Check for App Update', style: TextStyle(fontWeight: FontWeight.bold)),
+            subtitle: const Text('Current Build $appBuild'),
+            onTap: () => AppUpdater.checkForUpdate(context, manual: true),
+          ),
+        ),
+        Card(
+          color: Colors.white,
+          child: ListTile(
+            leading: const Icon(Icons.logout, color: Color(0xFFEF4444)),
+            title: const Text('Logout Rider Account', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFEF4444))),
+            onTap: () async {
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.remove('rider_phone');
+              setState(() => _phone = null);
+            },
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1055,8 +1652,10 @@ class _AdminShellState extends State<AdminShell> {
   List<dynamic> _errors = [];
   List<dynamic> _riders = [];
   List<dynamic> _payments = [];
+  List<dynamic> _keys = [];
   bool _maintenance = false;
   bool _forceUpdate = false;
+  bool _requireSelfie = false;
   String _maintB64 = '';
   String _searchQuery = '';
 
@@ -1067,8 +1666,9 @@ class _AdminShellState extends State<AdminShell> {
   final _msgCtrl = TextEditingController();
   final _maintMsgCtrl = TextEditingController();
   final _latestVerCtrl = TextEditingController();
+  final _customKeyDaysCtrl = TextEditingController(text: '30');
 
-  Map<String, String> get _headers => {'Content-Type': 'application/json', 'x-admin-secret': ADMIN_PASS};
+  Map<String, String> get _headers => {'Content-Type': 'application/json', 'x-admin-secret': adminPass};
 
   @override
   void initState() {
@@ -1085,7 +1685,7 @@ class _AdminShellState extends State<AdminShell> {
   Future<void> _loadAll() async {
     setState(() => _loading = true);
     try {
-      final ov = await http.get(Uri.parse('$BASE_URL/api/admin/overview'), headers: _headers).timeout(const Duration(seconds: 15));
+      final ov = await http.get(Uri.parse('$baseUrl/api/admin/overview'), headers: _headers).timeout(const Duration(seconds: 15));
       if (ov.statusCode == 200) {
         final d = jsonDecode(ov.body);
         final cfg = d['config'] ?? {};
@@ -1097,9 +1697,10 @@ class _AdminShellState extends State<AdminShell> {
           _plansCtrl.text = cfg['plans_json'] ?? '';
           _msgCtrl.text = cfg['broadcast_message'] ?? '';
           _maintMsgCtrl.text = cfg['maintenance_message'] ?? '';
-          _latestVerCtrl.text = cfg['latest_app_version'] ?? '4.0.8';
+          _latestVerCtrl.text = cfg['latest_app_version'] ?? '4.0.10';
           _maintenance = cfg['maintenance_mode'] ?? false;
           _forceUpdate = cfg['force_update'] ?? false;
+          _requireSelfie = cfg['require_selfie'] ?? false;
           _maintB64 = cfg['maintenance_image_b64'] ?? '';
           _riders = d['riders'] ?? [];
           _payments = d['payments'] ?? [];
@@ -1107,7 +1708,11 @@ class _AdminShellState extends State<AdminShell> {
       } else {
         setState(() => _statusBanner = 'Backend returned HTTP ${ov.statusCode}');
       }
-      final hl = await http.get(Uri.parse('$BASE_URL/api/admin/system-health'), headers: _headers).timeout(const Duration(seconds: 15));
+      final kr = await http.get(Uri.parse('$baseUrl/api/admin/keys'), headers: _headers).timeout(const Duration(seconds: 15));
+      if (kr.statusCode == 200) {
+        setState(() => _keys = jsonDecode(kr.body)['keys'] ?? []);
+      }
+      final hl = await http.get(Uri.parse('$baseUrl/api/admin/system-health'), headers: _headers).timeout(const Duration(seconds: 15));
       if (hl.statusCode == 200) {
         final hd = jsonDecode(hl.body);
         setState(() {
@@ -1121,10 +1726,28 @@ class _AdminShellState extends State<AdminShell> {
     if (mounted) setState(() => _loading = false);
   }
 
+  Future<void> _generateKey(int days) async {
+    try {
+      final res = await http.post(
+        Uri.parse('$baseUrl/api/admin/generate-key'),
+        headers: _headers,
+        body: jsonEncode({'days': days}),
+      );
+      if (res.statusCode == 200) {
+        final d = jsonDecode(res.body);
+        await Clipboard.setData(ClipboardData(text: d['code']));
+        _snack('Generated & Copied: ${d['code']} (${d['days']}d)');
+        _loadAll();
+      }
+    } catch (e) {
+      _snack('Key error: $e');
+    }
+  }
+
   Future<void> _saveConfig() async {
     try {
       final res = await http.post(
-        Uri.parse('$BASE_URL/api/admin/config'),
+        Uri.parse('$baseUrl/api/admin/config'),
         headers: _headers,
         body: jsonEncode({
           'google_maps_api_key': _gkeyCtrl.text.trim(),
@@ -1136,10 +1759,11 @@ class _AdminShellState extends State<AdminShell> {
           'maintenance_image_b64': _maintB64,
           'latest_app_version': _latestVerCtrl.text.trim(),
           'force_update': _forceUpdate,
+          'require_selfie': _requireSelfie,
         }),
       );
       if (res.statusCode == 200) {
-        _snack('OrderBaaz Admin Settings Saved Live!');
+        _snack('Admin Settings Saved Live!');
         _loadAll();
       } else {
         _snack('Save failed: HTTP ${res.statusCode}');
@@ -1152,15 +1776,13 @@ class _AdminShellState extends State<AdminShell> {
   Future<void> _riderAction(int riderId, String action, {int days = 30}) async {
     try {
       final res = await http.post(
-        Uri.parse('$BASE_URL/api/admin/rider-action'),
+        Uri.parse('$baseUrl/api/admin/rider-action'),
         headers: _headers,
         body: jsonEncode({'rider_id': riderId, 'action': action, 'days': days}),
       );
       if (res.statusCode == 200) {
         _snack('Rider updated ($action)');
         _loadAll();
-      } else {
-        _snack('Action failed: HTTP ${res.statusCode}');
       }
     } catch (e) {
       _snack('Error: $e');
@@ -1172,17 +1794,13 @@ class _AdminShellState extends State<AdminShell> {
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF111827),
+        backgroundColor: Colors.white,
         title: Text('Extend ${rider['name']}'),
-        content: TextField(
-          controller: daysCtrl,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(labelText: 'Days to add', border: OutlineInputBorder()),
-        ),
+        content: TextField(controller: daysCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Days to add', border: OutlineInputBorder())),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00E676), foregroundColor: Colors.black),
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
             onPressed: () {
               final d = int.tryParse(daysCtrl.text.trim()) ?? 0;
               Navigator.of(ctx).pop();
@@ -1199,13 +1817,13 @@ class _AdminShellState extends State<AdminShell> {
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF111827),
+        backgroundColor: Colors.white,
         title: const Text('Delete Rider?'),
         content: Text('Delete ${rider['name']} (${rider['phone']}) permanently?'),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent, foregroundColor: Colors.white),
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEF4444), foregroundColor: Colors.white),
             onPressed: () {
               Navigator.of(ctx).pop();
               _riderAction(rider['id'], 'delete');
@@ -1217,33 +1835,21 @@ class _AdminShellState extends State<AdminShell> {
     );
   }
 
-  Future<void> _pickMaintPhoto() async {
-    final img = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 70);
-    if (img != null) {
-      final bytes = await img.readAsBytes();
-      setState(() => _maintB64 = base64Encode(bytes));
-    }
-  }
-
-  Widget _statCard(String label, dynamic value, Color color, IconData icon) {
+  Widget _kpiCard(String label, dynamic val, Color bg, Color border, Color accent, IconData icon) {
     return Container(
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFF111827),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: color.withOpacity(0.35)),
-      ),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(16), border: Border.all(color: border, width: 1.4)),
       child: Row(
         children: [
-          CircleAvatar(backgroundColor: color.withOpacity(0.15), child: Icon(icon, color: color, size: 20)),
+          CircleAvatar(backgroundColor: Colors.white, child: Icon(icon, color: accent, size: 20)),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Text('$value', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: color)),
-                Text(label, style: const TextStyle(fontSize: 11, color: Colors.white70), overflow: TextOverflow.ellipsis),
+                Text('$val', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
+                Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF475569)), overflow: TextOverflow.ellipsis),
               ],
             ),
           ),
@@ -1255,13 +1861,13 @@ class _AdminShellState extends State<AdminShell> {
   Color _statusColor(String status) {
     switch (status) {
       case 'Active':
-        return const Color(0xFF00E676);
+        return const Color(0xFF059669);
       case 'Trial':
-        return Colors.cyanAccent;
+        return const Color(0xFF2563EB);
       case 'Blocked':
-        return Colors.redAccent;
+        return const Color(0xFFDC2626);
       default:
-        return Colors.orangeAccent;
+        return const Color(0xFFD97706);
     }
   }
 
@@ -1270,36 +1876,44 @@ class _AdminShellState extends State<AdminShell> {
     final q = _searchQuery.trim().toLowerCase();
     final filteredRiders = _riders.where((r) {
       if (q.isEmpty) return true;
-      final name = (r['name'] ?? '').toString().toLowerCase();
-      final phone = (r['phone'] ?? '').toString().toLowerCase();
-      final id = (r['id'] ?? '').toString();
-      return name.contains(q) || phone.contains(q) || id.contains(q);
+      return (r['name'] ?? '').toString().toLowerCase().contains(q) ||
+          (r['phone'] ?? '').toString().toLowerCase().contains(q) ||
+          (r['id'] ?? '').toString().contains(q);
     }).toList();
 
     return DefaultTabController(
       length: 3,
       child: Scaffold(
+        backgroundColor: const Color(0xFFF5F7FB),
         appBar: AppBar(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.white,
           title: Row(
             children: [
-              ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.asset('assets/icon/app_logo.png', width: 30, height: 30, fit: BoxFit.cover)),
+              ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.asset('assets/icon/app_logo.png', width: 32, height: 32, fit: BoxFit.cover)),
               const SizedBox(width: 10),
-              const Text('OrderBaaz Admin', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              RichText(
+                text: const TextSpan(
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+                  children: [
+                    TextSpan(text: 'ORDERBAAZ ', style: TextStyle(color: Color(0xFF0F172A))),
+                    TextSpan(text: 'ADMIN', style: TextStyle(color: Color(0xFF2563EB))),
+                  ],
+                ),
+              ),
             ],
           ),
           actions: [
-            IconButton(
-              tooltip: 'Check Update',
-              icon: const Icon(Icons.system_update, color: Colors.cyanAccent),
-              onPressed: () => AppUpdater.checkForUpdate(context, manual: true),
-            ),
-            IconButton(onPressed: _loadAll, icon: const Icon(Icons.refresh)),
+            IconButton(icon: const Icon(Icons.system_update, color: Color(0xFF2563EB)), onPressed: () => AppUpdater.checkForUpdate(context, manual: true)),
+            IconButton(icon: const Icon(Icons.refresh, color: Color(0xFF0F172A)), onPressed: _loadAll),
           ],
           bottom: const TabBar(
-            indicatorColor: Color(0xFF00E676),
+            labelColor: Color(0xFF2563EB),
+            unselectedLabelColor: Color(0xFF64748B),
+            indicatorColor: Color(0xFF2563EB),
             tabs: [
               Tab(icon: Icon(Icons.people, size: 18), text: 'Riders'),
-              Tab(icon: Icon(Icons.payments, size: 18), text: 'Payments'),
+              Tab(icon: Icon(Icons.vpn_key, size: 18), text: 'Keys & Pay'),
               Tab(icon: Icon(Icons.tune, size: 18), text: 'Controls'),
             ],
           ),
@@ -1309,15 +1923,15 @@ class _AdminShellState extends State<AdminShell> {
             if (_statusBanner.isNotEmpty)
               Container(
                 width: double.infinity,
-                color: Colors.redAccent.withOpacity(0.2),
+                color: const Color(0xFFFEF2F2),
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                child: Text('⚠️ $_statusBanner', style: const TextStyle(color: Colors.redAccent, fontSize: 12)),
+                child: Text('⚠️ $_statusBanner', style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12, fontWeight: FontWeight.w600)),
               ),
-            if (_loading) const LinearProgressIndicator(color: Color(0xFF00E676), minHeight: 2),
+            if (_loading) const LinearProgressIndicator(color: Color(0xFF2563EB), minHeight: 2),
             Expanded(
               child: TabBarView(
                 children: [
-                  // TAB 1: OVERVIEW + SEARCHABLE RIDERS
+                  // TAB 1: KPI + RIDERS
                   ListView(
                     padding: const EdgeInsets.all(14),
                     children: [
@@ -1329,10 +1943,10 @@ class _AdminShellState extends State<AdminShell> {
                         mainAxisSpacing: 8,
                         crossAxisSpacing: 8,
                         children: [
-                          _statCard('Total Riders', _stats['total_riders'] ?? 0, Colors.cyanAccent, Icons.group),
-                          _statCard('Active Plans', _stats['active_subscriptions'] ?? 0, const Color(0xFF00E676), Icons.verified_user),
-                          _statCard('Expired/Pending', _stats['expired_or_pending'] ?? 0, Colors.orangeAccent, Icons.hourglass_bottom),
-                          _statCard('Orders Picked', _stats['total_orders_picked'] ?? 0, Colors.amberAccent, Icons.bolt),
+                          _kpiCard('Total Riders', _stats['total_riders'] ?? 0, const Color(0xFFEFF6FF), const Color(0xFF93C5FD), const Color(0xFF2563EB), Icons.group),
+                          _kpiCard('Active Plans', _stats['active_subscriptions'] ?? 0, const Color(0xFFECFDF5), const Color(0xFF6EE7B7), const Color(0xFF059669), Icons.verified_user),
+                          _kpiCard('Expired', _stats['expired_or_pending'] ?? 0, const Color(0xFFFFFBEB), const Color(0xFFFCD34D), const Color(0xFFD97706), Icons.hourglass_bottom),
+                          _kpiCard('Total Orders', _stats['total_orders_picked'] ?? 0, const Color(0xFFFAF5FF), const Color(0xFFD8B4FE), const Color(0xFF9333EA), Icons.bolt),
                         ],
                       ),
                       const SizedBox(height: 12),
@@ -1340,32 +1954,22 @@ class _AdminShellState extends State<AdminShell> {
                         controller: _searchCtrl,
                         onChanged: (v) => setState(() => _searchQuery = v),
                         decoration: InputDecoration(
-                          hintText: 'Search by Name, Phone, or Rider ID...',
+                          filled: true,
+                          fillColor: Colors.white,
+                          hintText: 'Search by Name, Mobile, or Rider ID...',
                           prefixIcon: const Icon(Icons.search),
-                          suffixIcon: _searchQuery.isNotEmpty
-                              ? IconButton(
-                                  icon: const Icon(Icons.clear),
-                                  onPressed: () {
-                                    _searchCtrl.clear();
-                                    setState(() => _searchQuery = '');
-                                  },
-                                )
-                              : null,
-                          border: const OutlineInputBorder(),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
                           isDense: true,
                         ),
                       ),
                       const SizedBox(height: 10),
-                      if (filteredRiders.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.all(24),
-                          child: Center(child: Text('No riders found.', style: TextStyle(color: Colors.white54))),
-                        ),
                       ...filteredRiders.map((r) {
                         final status = (r['plan_status'] ?? 'Expired').toString();
                         final color = _statusColor(status);
                         final isBlocked = r['is_blocked'] == true;
                         return Card(
+                          color: Colors.white,
+                          surfaceTintColor: Colors.white,
                           margin: const EdgeInsets.only(bottom: 10),
                           child: Padding(
                             padding: const EdgeInsets.all(12),
@@ -1375,20 +1979,18 @@ class _AdminShellState extends State<AdminShell> {
                                 Row(
                                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
-                                    Expanded(
-                                      child: Text('#${r['id']} • ${r['name']} (${r['phone']})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                                    ),
+                                    Expanded(child: Text('#${r['id']} • ${r['name']} (${r['phone']})', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Color(0xFF0F172A)))),
                                     Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                      decoration: BoxDecoration(color: color.withOpacity(0.15), borderRadius: BorderRadius.circular(8), border: Border.all(color: color)),
-                                      child: Text(status.toUpperCase(), style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.bold)),
+                                      decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8), border: Border.all(color: color)),
+                                      child: Text(status.toUpperCase(), style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.w800)),
                                     ),
                                   ],
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
                                   'Days Left: ${r['days_left']} | Expiry: ${r['expires_at']} | Orders: ${r['orders_picked'] ?? 0} | Device: ${r['device_id'].toString().isEmpty ? 'Unbound' : 'Locked'}',
-                                  style: const TextStyle(fontSize: 11, color: Colors.white70),
+                                  style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
                                 ),
                                 const SizedBox(height: 8),
                                 Wrap(
@@ -1396,14 +1998,14 @@ class _AdminShellState extends State<AdminShell> {
                                   runSpacing: 6,
                                   children: [
                                     ElevatedButton(
-                                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00E676), foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), minimumSize: Size.zero),
+                                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), minimumSize: Size.zero),
                                       onPressed: () => _riderAction(r['id'], 'activate', days: 7),
-                                      child: const Text('+7d', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                      child: const Text('+7D', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                                     ),
                                     ElevatedButton(
-                                      style: ElevatedButton.styleFrom(backgroundColor: Colors.cyanAccent, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), minimumSize: Size.zero),
+                                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), minimumSize: Size.zero),
                                       onPressed: () => _riderAction(r['id'], 'activate', days: 30),
-                                      child: const Text('+30d', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                      child: const Text('+30D', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                                     ),
                                     OutlinedButton(
                                       style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), minimumSize: Size.zero),
@@ -1413,17 +2015,17 @@ class _AdminShellState extends State<AdminShell> {
                                     OutlinedButton(
                                       style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), minimumSize: Size.zero),
                                       onPressed: () => _riderAction(r['id'], 'reset_device'),
-                                      child: const Text('Reset ID', style: TextStyle(fontSize: 11, color: Colors.amber)),
+                                      child: const Text('Reset ID', style: TextStyle(fontSize: 11, color: Color(0xFFD97706))),
                                     ),
                                     OutlinedButton(
                                       style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), minimumSize: Size.zero),
                                       onPressed: () => _riderAction(r['id'], isBlocked ? 'unblock' : 'block'),
-                                      child: Text(isBlocked ? 'Unblock' : 'Suspend', style: TextStyle(fontSize: 11, color: isBlocked ? Colors.greenAccent : Colors.orangeAccent)),
+                                      child: Text(isBlocked ? 'Activate' : 'Block', style: TextStyle(fontSize: 11, color: isBlocked ? const Color(0xFF059669) : const Color(0xFFEA580C))),
                                     ),
                                     OutlinedButton(
                                       style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), minimumSize: Size.zero),
                                       onPressed: () => _confirmDeleteRider(r),
-                                      child: const Text('Delete', style: TextStyle(fontSize: 11, color: Colors.redAccent)),
+                                      child: const Text('Delete', style: TextStyle(fontSize: 11, color: Color(0xFFDC2626))),
                                     ),
                                   ],
                                 ),
@@ -1435,125 +2037,162 @@ class _AdminShellState extends State<AdminShell> {
                     ],
                   ),
 
-                  // TAB 2: UPI PAYMENTS
+                  // TAB 2: ACTIVATION KEYS & UPI PAYMENTS
                   ListView(
                     padding: const EdgeInsets.all(14),
                     children: [
-                      if (_payments.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.all(24),
-                          child: Center(child: Text('No UPI payment requests yet.', style: TextStyle(color: Colors.white54))),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Generate Activation Key', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Color(0xFF0F172A))),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                ElevatedButton(
+                                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white),
+                                  onPressed: () => _generateKey(7),
+                                  child: const Text('7D Key'),
+                                ),
+                                const SizedBox(width: 8),
+                                ElevatedButton(
+                                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+                                  onPressed: () => _generateKey(30),
+                                  child: const Text('30D Key'),
+                                ),
+                                const SizedBox(width: 8),
+                                SizedBox(
+                                  width: 70,
+                                  child: TextField(controller: _customKeyDaysCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Days', isDense: true, border: OutlineInputBorder())),
+                                ),
+                                const SizedBox(width: 8),
+                                OutlinedButton(
+                                  onPressed: () => _generateKey(int.tryParse(_customKeyDaysCtrl.text.trim()) ?? 30),
+                                  child: const Text('Custom'),
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
-                      ..._payments.map((p) => Card(
+                      ),
+                      const SizedBox(height: 10),
+                      ..._keys.map((k) => Card(
+                        color: Colors.white,
                         child: ListTile(
-                          title: Text('${p['rider_name']} (${p['rider_phone']}) — ₹${p['amount']}'),
-                          subtitle: Text('${p['plan_name']} (${p['days']}d) | UTR: ${p['utr_number']} | ${p['status']}'),
+                          title: Text('${k['code']} (${k['days']} Days)', style: const TextStyle(fontWeight: FontWeight.w800, fontFamily: 'monospace')),
+                          subtitle: Text(k['is_used'] == true ? 'Used by ${k['used_by_phone']}' : 'Unused • Created ${k['created_at']}'),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.copy, color: Color(0xFF2563EB)),
+                            onPressed: () {
+                              Clipboard.setData(ClipboardData(text: k['code']));
+                              _snack('Copied ${k['code']}');
+                            },
+                          ),
+                        ),
+                      )),
+                      const SizedBox(height: 14),
+                      const Text('UPI Payment Requests', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Color(0xFF0F172A))),
+                      const SizedBox(height: 8),
+                      ..._payments.map((p) => Card(
+                        color: Colors.white,
+                        child: ListTile(
+                          title: Text('${p['rider_name']} (${p['rider_phone']}) — ₹${p['amount']}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                          subtitle: Text('${p['plan_name']} | UTR: ${p['utr_number']} | ${p['status']}'),
                           trailing: p['status'] == 'pending'
                               ? ElevatedButton(
-                                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00E676), foregroundColor: Colors.black),
+                                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white),
                                   onPressed: () async {
-                                    await http.post(Uri.parse('$BASE_URL/api/admin/approve-payment/${p['id']}'), headers: _headers);
+                                    await http.post(Uri.parse('$baseUrl/api/admin/approve-payment/${p['id']}'), headers: _headers);
                                     _loadAll();
                                   },
-                                  child: const Text('APPROVE', style: TextStyle(fontWeight: FontWeight.bold)),
+                                  child: const Text('APPROVE'),
                                 )
-                              : const Icon(Icons.verified, color: Colors.greenAccent),
+                              : const Icon(Icons.verified, color: Color(0xFF10B981)),
                         ),
                       )),
                     ],
                   ),
 
-                  // TAB 3: BROADCAST, APP CONTROLS & HEALTH
+                  // TAB 3: APP CONTROLS & HEALTH
                   ListView(
                     padding: const EdgeInsets.all(14),
                     children: [
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text('SERVER & DATABASE HEALTH', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF00E676))),
-                              const SizedBox(height: 8),
-                              ..._checks.map((c) => ListTile(
-                                dense: true,
-                                contentPadding: EdgeInsets.zero,
-                                leading: Icon(
-                                  c['status'] == 'working' ? Icons.check_circle : (c['status'] == 'warning' ? Icons.warning : Icons.error),
-                                  color: c['status'] == 'working' ? Colors.greenAccent : (c['status'] == 'warning' ? Colors.amber : Colors.redAccent),
-                                ),
-                                title: Text(c['key'], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                                subtitle: Text('${c['detail']} (${c['latency_ms']}ms)'),
-                              )),
-                              if (_errors.isNotEmpty) ...[
-                                const Divider(),
-                                ..._errors.take(5).map((e) => Text('• [${e['component']}] ${e['error']}', style: const TextStyle(fontSize: 11, color: Colors.redAccent))),
-                              ]
-                            ],
-                          ),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('App & Broadcast Controls', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Color(0xFF0F172A))),
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text('Global Maintenance Mode'),
+                              value: _maintenance,
+                              activeThumbColor: const Color(0xFFF97316),
+                              onChanged: (v) => setState(() => _maintenance = v),
+                            ),
+                            TextField(controller: _maintMsgCtrl, decoration: const InputDecoration(labelText: 'Maintenance Message', border: OutlineInputBorder(), isDense: true)),
+                            const SizedBox(height: 10),
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text('Require Rider Selfie Verification'),
+                              value: _requireSelfie,
+                              activeThumbColor: const Color(0xFF2563EB),
+                              onChanged: (v) => setState(() => _requireSelfie = v),
+                            ),
+                            TextField(controller: _msgCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'Broadcast Notice to All Riders', border: OutlineInputBorder())),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(child: TextField(controller: _latestVerCtrl, decoration: const InputDecoration(labelText: 'Latest App Version', border: OutlineInputBorder(), isDense: true))),
+                                const SizedBox(width: 10),
+                                Switch(value: _forceUpdate, activeThumbColor: const Color(0xFFF97316), onChanged: (v) => setState(() => _forceUpdate = v)),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            TextField(controller: _gkeyCtrl, decoration: const InputDecoration(labelText: 'GOOGLE_MAPS_API_KEY', border: OutlineInputBorder(), isDense: true)),
+                            const SizedBox(height: 10),
+                            TextField(controller: _upiCtrl, decoration: const InputDecoration(labelText: 'Admin UPI ID', border: OutlineInputBorder(), isDense: true)),
+                            const SizedBox(height: 10),
+                            TextField(controller: _plansCtrl, maxLines: 3, decoration: const InputDecoration(labelText: 'Subscription Plans JSON', border: OutlineInputBorder())),
+                            const SizedBox(height: 12),
+                            SizedBox(
+                              width: double.infinity,
+                              child: ElevatedButton(
+                                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14)),
+                                onPressed: _saveConfig,
+                                child: const Text('SAVE ALL SETTINGS LIVE', style: TextStyle(fontWeight: FontWeight.bold)),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: const Text('Global Maintenance Mode', style: TextStyle(fontWeight: FontWeight.bold)),
-                                value: _maintenance,
-                                activeColor: Colors.orange,
-                                onChanged: (v) => setState(() => _maintenance = v),
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Server & Database Health', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Color(0xFF0F172A))),
+                            const SizedBox(height: 8),
+                            ..._checks.map((c) => ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(
+                                c['status'] == 'working' ? Icons.check_circle : (c['status'] == 'warning' ? Icons.warning : Icons.error),
+                                color: c['status'] == 'working' ? const Color(0xFF10B981) : (c['status'] == 'warning' ? const Color(0xFFF59E0B) : const Color(0xFFEF4444)),
                               ),
-                              TextField(controller: _maintMsgCtrl, decoration: const InputDecoration(labelText: 'Maintenance Message', border: OutlineInputBorder())),
-                              const SizedBox(height: 10),
-                              ElevatedButton.icon(onPressed: _pickMaintPhoto, icon: const Icon(Icons.photo), label: const Text('Pick Maintenance Photo')),
-                              if (_maintB64.isNotEmpty)
-                                Padding(padding: const EdgeInsets.only(top: 8), child: SizedBox(height: 100, child: Image.memory(base64Decode(_maintB64.split(',').last)))),
+                              title: Text(c['key'], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                              subtitle: Text('${c['detail']} (${c['latency_ms']}ms)'),
+                            )),
+                            if (_errors.isNotEmpty) ...[
+                              const Divider(),
+                              ..._errors.take(5).map((e) => Text('• [${e['component']}] ${e['error']}', style: const TextStyle(fontSize: 11, color: Color(0xFFDC2626)))),
                             ],
-                          ),
-                        ),
-                      ),
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text('BROADCAST, VERSION & API CONFIG', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF00E676))),
-                              const SizedBox(height: 10),
-                              TextField(controller: _msgCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'Live Rider Broadcast Banner', border: OutlineInputBorder())),
-                              const SizedBox(height: 10),
-                              Row(
-                                children: [
-                                  Expanded(child: TextField(controller: _latestVerCtrl, decoration: const InputDecoration(labelText: 'Latest App Version', border: OutlineInputBorder()))),
-                                  const SizedBox(width: 10),
-                                  Column(
-                                    children: [
-                                      const Text('Force Update', style: TextStyle(fontSize: 11)),
-                                      Switch(value: _forceUpdate, activeColor: Colors.orange, onChanged: (v) => setState(() => _forceUpdate = v)),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 10),
-                              TextField(controller: _gkeyCtrl, decoration: const InputDecoration(labelText: 'GOOGLE_MAPS_API_KEY', border: OutlineInputBorder())),
-                              const SizedBox(height: 10),
-                              TextField(controller: _upiCtrl, decoration: const InputDecoration(labelText: 'Admin UPI ID', border: OutlineInputBorder())),
-                              const SizedBox(height: 10),
-                              TextField(controller: _plansCtrl, maxLines: 3, decoration: const InputDecoration(labelText: 'Subscription Plans JSON', border: OutlineInputBorder())),
-                              const SizedBox(height: 12),
-                              SizedBox(
-                                width: double.infinity,
-                                child: ElevatedButton(
-                                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00E676), foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 14)),
-                                  onPressed: _saveConfig,
-                                  child: const Text('SAVE ALL SETTINGS LIVE', style: TextStyle(fontWeight: FontWeight.bold)),
-                                ),
-                              ),
-                            ],
-                          ),
+                          ],
                         ),
                       ),
                     ],

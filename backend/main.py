@@ -2,6 +2,7 @@ import os
 import json
 import time
 import math
+import secrets
 from datetime import datetime, timedelta
 from typing import Optional
 from collections import deque
@@ -42,6 +43,7 @@ class AppConfig(Base):
     maintenance_image_b64 = Column(Text, default="")
     latest_app_version = Column(String(40), default="4.0.8")
     force_update = Column(Boolean, default=False)
+    require_selfie = Column(Boolean, default=False)
     broadcast_message = Column(Text, default="OrderBaaz Pro v4.0 Turbo: Notification Wake-Jump + Multi-Store Auto-Rotation + 0.1s Voice Auto-Picker Active!")
 
 
@@ -73,6 +75,17 @@ class PaymentRequest(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class ActivationKey(Base):
+    __tablename__ = "activation_keys"
+    id = Column(Integer, primary_key=True, index=True)
+    code = Column(String(40), unique=True, index=True, nullable=False)
+    days = Column(Integer, default=30)
+    is_used = Column(Boolean, default=False)
+    used_by_phone = Column(String(20), default="")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    used_at = Column(DateTime, nullable=True)
+
+
 Base.metadata.create_all(bind=engine)
 
 
@@ -83,6 +96,7 @@ def run_safe_migrations():
         "ALTER TABLE app_config ADD COLUMN maintenance_message TEXT DEFAULT 'Server upgrade in progress.'",
         "ALTER TABLE app_config ADD COLUMN latest_app_version VARCHAR(40) DEFAULT '4.0.8'",
         "ALTER TABLE app_config ADD COLUMN force_update BOOLEAN DEFAULT FALSE",
+        "ALTER TABLE app_config ADD COLUMN require_selfie BOOLEAN DEFAULT FALSE",
     ]
     with engine.begin() as conn:
         for stmt in statements:
@@ -169,7 +183,17 @@ class AdminConfigUpdate(BaseModel):
     maintenance_image_b64: Optional[str] = None
     latest_app_version: Optional[str] = None
     force_update: Optional[bool] = None
+    require_selfie: Optional[bool] = None
     broadcast_message: Optional[str] = None
+
+
+class GenerateKeyReq(BaseModel):
+    days: int = 30
+
+
+class RedeemKeyReq(BaseModel):
+    phone: str
+    code: str
 
 
 class RiderActionReq(BaseModel):
@@ -203,6 +227,7 @@ def public_config(db: Session = Depends(get_db)):
         "maintenance_image_b64": cfg.maintenance_image_b64,
         "latest_app_version": cfg.latest_app_version,
         "force_update": cfg.force_update,
+        "require_selfie": cfg.require_selfie,
         "upi_id": cfg.upi_id,
         "upi_qr_url": cfg.upi_qr_url,
         "support_whatsapp": cfg.support_whatsapp,
@@ -494,6 +519,7 @@ def admin_overview(db: Session = Depends(get_db), _: None = Depends(verify_admin
             "maintenance_image_b64": cfg.maintenance_image_b64,
             "latest_app_version": cfg.latest_app_version,
             "force_update": cfg.force_update,
+            "require_selfie": cfg.require_selfie,
             "broadcast_message": cfg.broadcast_message,
         },
         "riders": rider_rows,
@@ -602,6 +628,61 @@ def delete_rider(rider_id: int, db: Session = Depends(get_db), _: None = Depends
     db.delete(user)
     db.commit()
     return {"status": "deleted"}
+
+
+@app.post("/api/admin/generate-key")
+def generate_activation_key(payload: GenerateKeyReq, db: Session = Depends(get_db), _: None = Depends(verify_admin)):
+    days = max(1, min(365, payload.days))
+    code = f"OB-{days}D-{secrets.token_hex(3).upper()}"
+    ak = ActivationKey(code=code, days=days)
+    db.add(ak)
+    db.commit()
+    db.refresh(ak)
+    return {"id": ak.id, "code": ak.code, "days": ak.days, "is_used": ak.is_used}
+
+
+@app.get("/api/admin/keys")
+def list_activation_keys(db: Session = Depends(get_db), _: None = Depends(verify_admin)):
+    keys = db.query(ActivationKey).order_by(ActivationKey.id.desc()).limit(30).all()
+    return {
+        "keys": [
+            {
+                "id": k.id,
+                "code": k.code,
+                "days": k.days,
+                "is_used": k.is_used,
+                "used_by_phone": k.used_by_phone,
+                "created_at": k.created_at.strftime("%Y-%m-%d %H:%M") if k.created_at else "",
+            }
+            for k in keys
+        ]
+    }
+
+
+@app.post("/api/redeem-key")
+def redeem_activation_key(payload: RedeemKeyReq, db: Session = Depends(get_db)):
+    phone = normalize_phone(payload.phone)
+    code = payload.code.strip().upper()
+    if not phone or not code:
+        raise HTTPException(status_code=400, detail="Phone and activation key required")
+    user = db.query(RiderUser).filter(RiderUser.phone == phone).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Rider account not found")
+    ak = db.query(ActivationKey).filter(ActivationKey.code == code).first()
+    if not ak:
+        raise HTTPException(status_code=404, detail="Invalid activation key")
+    if ak.is_used:
+        raise HTTPException(status_code=400, detail="Activation key already redeemed")
+    now = datetime.utcnow()
+    base = user.sub_expires_at if (user.sub_expires_at and user.sub_expires_at > now) else now
+    user.sub_expires_at = base + timedelta(days=ak.days)
+    user.is_blocked = False
+    ak.is_used = True
+    ak.used_by_phone = phone
+    ak.used_at = now
+    db.commit()
+    days_left = max(0, (user.sub_expires_at - now).days)
+    return {"status": "redeemed", "days_added": ak.days, "days_left": days_left}
 
 
 @app.post("/api/admin/approve-payment/{payment_id}")

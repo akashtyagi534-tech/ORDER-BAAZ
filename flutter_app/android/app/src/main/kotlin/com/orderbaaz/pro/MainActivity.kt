@@ -89,6 +89,14 @@ class MainActivity : FlutterActivity() {
                     startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     result.success(true)
                 }
+                "openBatterySettings" -> {
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    result.success(true)
+                }
+                "isOverlayEnabled" -> {
+                    val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) Settings.canDrawOverlays(this) else true
+                    result.success(ok)
+                }
                 "isAccessibilityEnabled" -> {
                     result.success(checkAccessibilityEnabled())
                 }
