@@ -892,42 +892,75 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(color: const Color(0xFFFFFBEB), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFFDE68A))),
                 child: const Text(
-                  'If Android shows "Controlled by restricted setting" / "प्रतिबंधित सेटिंग":\n'
-                  '1. Tap Step 1 below → Tap ⋮ (top-right) → "Allow restricted settings".\n'
-                  '2. Tap Step 2 below → Installed Apps → Turn ON "OrderBaaz Pro".\n'
-                  '3. Return to OrderBaaz Pro — it auto-unlocks to ACTIVE!\n\n'
-                  'हिंदी: अगर "Restricted setting" दिखे तो Step 1 दबाएं → ऊपर दाईं ओर ⋮ पर टैप करें → "Allow restricted settings" ऑन करें → फिर Step 2 से OrderBaaz Pro चालू करें।',
+                  'Android 13/14/15 hides "Allow restricted settings" in App Info until you trigger Accessibility once first:\n'
+                  '1. Tap Step 1 → Tap "OrderBaaz Pro" once (shows Restricted Setting).\n'
+                  '2. Tap Step 2 → Tap ⋮ (top-right) → "Allow restricted settings".\n'
+                  '3. Tap Step 3 → Turn ON "OrderBaaz Pro" (return here -> auto ACTIVE!).\n\n'
+                  'हिंदी: पहले Step 1 दबाकर 1 बार OrderBaaz Pro पर टैप करें, फिर Step 2 से ⋮ → Allow restricted settings ऑन करें, फिर Step 3 से चालू करें।',
                   style: TextStyle(fontSize: 12, height: 1.4, color: Color(0xFF78350F), fontWeight: FontWeight.w600),
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0F172A),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  onPressed: () => platformChannel.invokeMethod('openAccessibilitySettings'),
+                  icon: const Icon(Icons.touch_app, size: 18),
+                  label: const Text('Step 1: Open Accessibility & Tap OrderBaaz Pro Once', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                ),
+              ),
+              const SizedBox(height: 8),
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFFF97316),
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
                   onPressed: () => platformChannel.invokeMethod('openAppInfoSettings'),
                   icon: const Icon(Icons.info_outline, size: 18),
-                  label: const Text('Step 1: Open App Info (⋮ → Allow Restricted Settings)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                  label: const Text('Step 2: Open App Info (⋮ → Allow Restricted Settings)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF10B981),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  onPressed: () => platformChannel.invokeMethod('openAccessibilitySettings'),
+                  icon: const Icon(Icons.check_circle_outline, size: 18),
+                  label: const Text('Step 3: Enable OrderBaaz Pro Now', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
                 ),
               ),
               const SizedBox(height: 10),
               SizedBox(
                 width: double.infinity,
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF2563EB),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 13),
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF2563EB),
+                    side: const BorderSide(color: Color(0xFF93C5FD)),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
-                  onPressed: () => platformChannel.invokeMethod('openAccessibilitySettings'),
-                  icon: const Icon(Icons.accessibility, size: 18),
-                  label: const Text('Step 2: Enable Accessibility Service', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    _runSessionInstaller();
+                  },
+                  icon: const Icon(Icons.install_mobile, size: 18),
+                  label: const Text('Still Restricted? Re-Install via Session Installer', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
                 ),
               ),
             ],
@@ -935,6 +968,44 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
         ),
       ),
     );
+  }
+
+  Future<void> _runSessionInstaller() async {
+    _snack('Preparing in-app PackageInstaller session...');
+    try {
+      final res = await http
+          .get(Uri.parse(githubReleasesApi), headers: {'Accept': 'application/vnd.github+json'})
+          .timeout(const Duration(seconds: 12));
+      if (res.statusCode != 200) {
+        _snack('Could not fetch latest APK (${res.statusCode})');
+        return;
+      }
+      final data = jsonDecode(res.body);
+      final assets = (data['assets'] as List<dynamic>?) ?? [];
+      final targetAsset = appMode == 'admin' ? 'OrderBaaz-Admin-Universal.apk' : 'OrderBaaz-Client-Universal.apk';
+      final fallbackAsset = appMode == 'admin' ? 'OrderBaaz-Admin-arm64.apk' : 'OrderBaaz-Client-arm64.apk';
+      final asset = assets.cast<Map<String, dynamic>>().firstWhere(
+        (a) => (a['name'] ?? '').toString() == targetAsset,
+        orElse: () => assets.cast<Map<String, dynamic>>().firstWhere(
+          (a) => (a['name'] ?? '').toString() == fallbackAsset,
+          orElse: () => <String, dynamic>{},
+        ),
+      );
+      final url = (asset['browser_download_url'] ?? '').toString();
+      if (url.isEmpty) {
+        _snack('APK asset not found in latest release');
+        return;
+      }
+      _snack('Downloading APK into Android Session Installer...');
+      final status = await platformChannel.invokeMethod<String>('installApkViaSession', {'url': url});
+      if (status == 'needs_unknown_apps_permission') {
+        _snack('Allow "Install unknown apps" for OrderBaaz Pro, then tap Session Installer again.');
+      } else if (status == 'session_started') {
+        _snack('Session Installer launched — tap Install/Update to bypass browser locks.');
+      }
+    } catch (e) {
+      _snack('Session Installer error: $e');
+    }
   }
 
   Future<void> _loadNearbyStores({String platform = 'all'}) async {
@@ -2040,7 +2111,14 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Floating HUD Overlay', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
+                    Text(
+                      !_accessibilityGranted && _overlayGranted ? 'HUD + Alert Fallback ACTIVE' : 'Floating HUD Overlay',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: !_accessibilityGranted && _overlayGranted ? const Color(0xFF059669) : const Color(0xFF0F172A),
+                      ),
+                    ),
                     const SizedBox(height: 8),
                     SizedBox(
                       width: double.infinity,
@@ -2527,6 +2605,16 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
           ),
         ),
         const SizedBox(height: 12),
+        Card(
+          color: Colors.white,
+          child: ListTile(
+            leading: const Icon(Icons.install_mobile, color: Color(0xFF059669)),
+            title: const Text('Install / Re-install via Session Installer', style: TextStyle(fontWeight: FontWeight.bold)),
+            subtitle: const Text('Uses Android PackageInstaller Session (helps bypass Restricted Settings on Android 13/14/15)'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _runSessionInstaller,
+          ),
+        ),
         Card(
           color: Colors.white,
           child: ListTile(
