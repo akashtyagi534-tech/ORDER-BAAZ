@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -8,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 const String BASE_URL = String.fromEnvironment(
   'API_BASE_URL',
@@ -69,99 +69,37 @@ class AppUpdater {
   }
 
   static void _showUpdateDialog(BuildContext context, String version, String url, String notes) {
-    bool downloading = false;
-    double progress = 0.0;
-    String statusText = 'Tap UPDATE NOW to download & install directly.';
-
     showDialog(
       context: context,
-      barrierDismissible: false,
+      barrierDismissible: true,
       builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            Future<void> startUpdate() async {
-              setDialogState(() {
-                downloading = true;
-                progress = 0.0;
-                statusText = 'Downloading $version...';
-              });
-              try {
-                final dir = await _channel.invokeMethod<String>('getUpdateDir') ?? '';
-                if (dir.isEmpty) throw Exception('Cache dir unavailable');
-                final filePath = '$dir/orderbaaz_update.apk';
-                final file = File(filePath);
-                if (await file.exists()) await file.delete();
-
-                final client = http.Client();
-                final req = http.Request('GET', Uri.parse(url));
-                final streamed = await client.send(req);
-                final total = streamed.contentLength ?? 0;
-                int received = 0;
-                final sink = file.openWrite();
-
-                await for (final chunk in streamed.stream) {
-                  sink.add(chunk);
-                  received += chunk.length;
-                  if (total > 0) {
-                    setDialogState(() {
-                      progress = received / total;
-                      statusText = 'Downloading: ${(progress * 100).toStringAsFixed(0)}%';
-                    });
-                  }
-                }
-                await sink.flush();
-                await sink.close();
-                client.close();
-
-                setDialogState(() => statusText = 'Opening Android Installer...');
-                final res = await _channel.invokeMethod<String>('installApk', {'path': filePath});
-                if (res == 'PERMISSION_REQUIRED') {
-                  setDialogState(() {
-                    downloading = false;
-                    statusText = 'Allow "Install unknown apps" in Settings, then tap UPDATE NOW again.';
-                  });
-                } else if (ctx.mounted) {
-                  Navigator.of(ctx).pop();
-                }
-              } catch (e) {
-                setDialogState(() {
-                  downloading = false;
-                  statusText = 'Download failed. Please check internet and retry.';
-                });
-              }
-            }
-
-            return AlertDialog(
-              backgroundColor: const Color(0xFF111827),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: Color(0xFF00E676))),
-              title: Text('🚀 Update Available ($version)', style: const TextStyle(color: Color(0xFF00E676), fontWeight: FontWeight.bold, fontSize: 17)),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (notes.trim().isNotEmpty) ...[
-                    Text(notes.trim(), maxLines: 4, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.white70)),
-                    const SizedBox(height: 10),
-                  ],
-                  Text(statusText, style: const TextStyle(fontSize: 13, color: Colors.white)),
-                  if (downloading) ...[
-                    const SizedBox(height: 12),
-                    LinearProgressIndicator(value: progress > 0 ? progress : null, color: const Color(0xFF00E676), backgroundColor: Colors.white12),
-                  ],
-                ],
-              ),
-              actions: [
-                if (!downloading)
-                  TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Later', style: TextStyle(color: Colors.white54))),
-                if (!downloading)
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00E676), foregroundColor: Colors.black),
-                    onPressed: startUpdate,
-                    child: const Text('UPDATE NOW', style: TextStyle(fontWeight: FontWeight.bold)),
-                  ),
+        return AlertDialog(
+          backgroundColor: const Color(0xFF111827),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: Color(0xFF00E676))),
+          title: Text('🚀 Update Available ($version)', style: const TextStyle(color: Color(0xFF00E676), fontWeight: FontWeight.bold, fontSize: 17)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (notes.trim().isNotEmpty) ...[
+                Text(notes.trim(), maxLines: 4, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                const SizedBox(height: 10),
               ],
-            );
-          },
+              const Text('Tap UPDATE NOW to download the latest APK in your browser.', style: TextStyle(fontSize: 13, color: Colors.white)),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Later', style: TextStyle(color: Colors.white54))),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00E676), foregroundColor: Colors.black),
+              onPressed: () async {
+                final uri = Uri.parse(url);
+                await launchUrl(uri, mode: LaunchMode.externalApplication);
+                if (ctx.mounted) Navigator.of(ctx).pop();
+              },
+              child: const Text('UPDATE NOW', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
         );
       },
     );
@@ -352,6 +290,7 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
               'lat': _pinnedStore!['store_lat'],
               'lng': _pinnedStore!['store_lng'],
               'payout': amt,
+              'phone': _phone ?? '',
             }),
           ).catchError((_) => http.Response('', 500));
         }
@@ -467,18 +406,30 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
   }
 
   Future<void> _loginOrRegister() async {
+    final rawPhone = _phoneCtrl.text.trim();
+    final pass = _passCtrl.text.trim();
+    if (rawPhone.replaceAll(RegExp(r'\D'), '').length < 10) {
+      _snack('Please enter a valid 10-digit mobile number');
+      return;
+    }
+    if (pass.isEmpty) {
+      _snack('Please enter a password');
+      return;
+    }
     setState(() => _loading = true);
     try {
-      final res = await http.post(
-        Uri.parse('$BASE_URL/api/auth/login-or-register'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'name': _nameCtrl.text.trim(),
-          'phone': _phoneCtrl.text.trim(),
-          'password': _passCtrl.text.trim(),
-          'device_id': _deviceId,
-        }),
-      );
+      final res = await http
+          .post(
+            Uri.parse('$BASE_URL/api/auth/login-or-register'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'name': _nameCtrl.text.trim().isEmpty ? 'Rider' : _nameCtrl.text.trim(),
+              'phone': rawPhone,
+              'password': pass,
+              'device_id': _deviceId,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
       if (res.statusCode == 200) {
         final d = jsonDecode(res.body);
         final prefs = await SharedPreferences.getInstance();
@@ -492,10 +443,17 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
         });
         await _loadNearbyStores();
       } else {
-        _snack(jsonDecode(res.body)['detail'] ?? 'Login failed');
+        String errMsg = 'HTTP ${res.statusCode}';
+        try {
+          final errJson = jsonDecode(res.body);
+          errMsg = (errJson['detail'] ?? errJson['message'] ?? errMsg).toString();
+        } catch (_) {
+          if (res.body.isNotEmpty) errMsg = 'HTTP ${res.statusCode}: ${res.body.substring(0, res.body.length > 80 ? 80 : res.body.length)}';
+        }
+        _snack(errMsg);
       }
-    } catch (_) {
-      _snack('Server waking up, tap again in 5s');
+    } catch (e) {
+      _snack('Connection error: ${e.toString()}');
     }
     if (mounted) setState(() => _loading = false);
   }
@@ -1078,17 +1036,30 @@ class AdminShell extends StatefulWidget {
 }
 
 class _AdminShellState extends State<AdminShell> {
+  bool _loading = true;
+  String _statusBanner = '';
+  Map<String, dynamic> _stats = {
+    'total_riders': 0,
+    'active_subscriptions': 0,
+    'expired_or_pending': 0,
+    'total_orders_picked': 0,
+  };
   List<dynamic> _checks = [];
   List<dynamic> _errors = [];
   List<dynamic> _riders = [];
   List<dynamic> _payments = [];
   bool _maintenance = false;
+  bool _forceUpdate = false;
   String _maintB64 = '';
+  String _searchQuery = '';
 
+  final _searchCtrl = TextEditingController();
   final _gkeyCtrl = TextEditingController();
   final _upiCtrl = TextEditingController();
   final _plansCtrl = TextEditingController();
   final _msgCtrl = TextEditingController();
+  final _maintMsgCtrl = TextEditingController();
+  final _latestVerCtrl = TextEditingController();
 
   Map<String, String> get _headers => {'Content-Type': 'application/json', 'x-admin-secret': ADMIN_PASS};
 
@@ -1099,24 +1070,37 @@ class _AdminShellState extends State<AdminShell> {
     WidgetsBinding.instance.addPostFrameCallback((_) => AppUpdater.checkForUpdate(context));
   }
 
+  void _snack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
   Future<void> _loadAll() async {
+    setState(() => _loading = true);
     try {
-      final ov = await http.get(Uri.parse('$BASE_URL/api/admin/overview'), headers: _headers);
+      final ov = await http.get(Uri.parse('$BASE_URL/api/admin/overview'), headers: _headers).timeout(const Duration(seconds: 15));
       if (ov.statusCode == 200) {
         final d = jsonDecode(ov.body);
-        final cfg = d['config'];
+        final cfg = d['config'] ?? {};
         setState(() {
+          _statusBanner = '';
+          _stats = Map<String, dynamic>.from(d['stats'] ?? _stats);
           _gkeyCtrl.text = cfg['google_maps_api_key'] ?? '';
           _upiCtrl.text = cfg['upi_id'] ?? '';
           _plansCtrl.text = cfg['plans_json'] ?? '';
           _msgCtrl.text = cfg['broadcast_message'] ?? '';
+          _maintMsgCtrl.text = cfg['maintenance_message'] ?? '';
+          _latestVerCtrl.text = cfg['latest_app_version'] ?? '4.0.8';
           _maintenance = cfg['maintenance_mode'] ?? false;
+          _forceUpdate = cfg['force_update'] ?? false;
           _maintB64 = cfg['maintenance_image_b64'] ?? '';
           _riders = d['riders'] ?? [];
           _payments = d['payments'] ?? [];
         });
+      } else {
+        setState(() => _statusBanner = 'Backend returned HTTP ${ov.statusCode}');
       }
-      final hl = await http.get(Uri.parse('$BASE_URL/api/admin/system-health'), headers: _headers);
+      final hl = await http.get(Uri.parse('$BASE_URL/api/admin/system-health'), headers: _headers).timeout(const Duration(seconds: 15));
       if (hl.statusCode == 200) {
         final hd = jsonDecode(hl.body);
         setState(() {
@@ -1124,25 +1108,106 @@ class _AdminShellState extends State<AdminShell> {
           _errors = hd['recent_errors'] ?? [];
         });
       }
-    } catch (_) {}
+    } catch (e) {
+      setState(() => _statusBanner = 'Connection error: $e');
+    }
+    if (mounted) setState(() => _loading = false);
   }
 
   Future<void> _saveConfig() async {
-    await http.post(
-      Uri.parse('$BASE_URL/api/admin/config'),
-      headers: _headers,
-      body: jsonEncode({
-        'google_maps_api_key': _gkeyCtrl.text.trim(),
-        'upi_id': _upiCtrl.text.trim(),
-        'plans_json': _plansCtrl.text.trim(),
-        'broadcast_message': _msgCtrl.text.trim(),
-        'maintenance_mode': _maintenance,
-        'maintenance_image_b64': _maintB64,
-      }),
+    try {
+      final res = await http.post(
+        Uri.parse('$BASE_URL/api/admin/config'),
+        headers: _headers,
+        body: jsonEncode({
+          'google_maps_api_key': _gkeyCtrl.text.trim(),
+          'upi_id': _upiCtrl.text.trim(),
+          'plans_json': _plansCtrl.text.trim(),
+          'broadcast_message': _msgCtrl.text.trim(),
+          'maintenance_mode': _maintenance,
+          'maintenance_message': _maintMsgCtrl.text.trim(),
+          'maintenance_image_b64': _maintB64,
+          'latest_app_version': _latestVerCtrl.text.trim(),
+          'force_update': _forceUpdate,
+        }),
+      );
+      if (res.statusCode == 200) {
+        _snack('OrderBaaz Admin Settings Saved Live!');
+        _loadAll();
+      } else {
+        _snack('Save failed: HTTP ${res.statusCode}');
+      }
+    } catch (e) {
+      _snack('Save error: $e');
+    }
+  }
+
+  Future<void> _riderAction(int riderId, String action, {int days = 30}) async {
+    try {
+      final res = await http.post(
+        Uri.parse('$BASE_URL/api/admin/rider-action'),
+        headers: _headers,
+        body: jsonEncode({'rider_id': riderId, 'action': action, 'days': days}),
+      );
+      if (res.statusCode == 200) {
+        _snack('Rider updated ($action)');
+        _loadAll();
+      } else {
+        _snack('Action failed: HTTP ${res.statusCode}');
+      }
+    } catch (e) {
+      _snack('Error: $e');
+    }
+  }
+
+  Future<void> _showCustomDaysDialog(Map<String, dynamic> rider) async {
+    final daysCtrl = TextEditingController(text: '15');
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF111827),
+        title: Text('Extend ${rider['name']}'),
+        content: TextField(
+          controller: daysCtrl,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(labelText: 'Days to add', border: OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00E676), foregroundColor: Colors.black),
+            onPressed: () {
+              final d = int.tryParse(daysCtrl.text.trim()) ?? 0;
+              Navigator.of(ctx).pop();
+              if (d > 0) _riderAction(rider['id'], 'activate', days: d);
+            },
+            child: const Text('ACTIVATE'),
+          ),
+        ],
+      ),
     );
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('OrderBaaz Admin Settings Saved Live!')));
-    _loadAll();
+  }
+
+  Future<void> _confirmDeleteRider(Map<String, dynamic> rider) async {
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF111827),
+        title: const Text('Delete Rider?'),
+        content: Text('Delete ${rider['name']} (${rider['phone']}) permanently?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent, foregroundColor: Colors.white),
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              _riderAction(rider['id'], 'delete');
+            },
+            child: const Text('DELETE'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _pickMaintPhoto() async {
@@ -1153,153 +1218,344 @@ class _AdminShellState extends State<AdminShell> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Row(
-          children: [
-            ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.asset('assets/icon/app_logo.png', width: 30, height: 30, fit: BoxFit.cover)),
-            const SizedBox(width: 10),
-            const Text('OrderBaaz Admin', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Check Update',
-            icon: const Icon(Icons.system_update, color: Colors.cyanAccent),
-            onPressed: () => AppUpdater.checkForUpdate(context, manual: true),
+  Widget _statCard(String label, dynamic value, Color color, IconData icon) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF111827),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withOpacity(0.35)),
+      ),
+      child: Row(
+        children: [
+          CircleAvatar(backgroundColor: color.withOpacity(0.15), child: Icon(icon, color: color, size: 20)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text('$value', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: color)),
+                Text(label, style: const TextStyle(fontSize: 11, color: Colors.white70), overflow: TextOverflow.ellipsis),
+              ],
+            ),
           ),
-          IconButton(onPressed: _loadAll, icon: const Icon(Icons.refresh)),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(14),
-        children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('LIVE API KEYS & SYSTEM HEALTH', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF00E676))),
-                  const SizedBox(height: 8),
-                  ..._checks.map((c) => ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      c['status'] == 'working' ? Icons.check_circle : (c['status'] == 'warning' ? Icons.warning : Icons.error),
-                      color: c['status'] == 'working' ? Colors.greenAccent : (c['status'] == 'warning' ? Colors.amber : Colors.redAccent),
-                    ),
-                    title: Text(c['key'], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                    subtitle: Text('${c['detail']} (${c['latency_ms']}ms)'),
-                  )),
-                  if (_errors.isNotEmpty) ...[
-                    const Divider(),
-                    ..._errors.take(5).map((e) => Text('• [${e['component']}] ${e['error']}', style: const TextStyle(fontSize: 11, color: Colors.redAccent))),
-                  ]
-                ],
-              ),
-            ),
+    );
+  }
+
+  Color _statusColor(String status) {
+    switch (status) {
+      case 'Active':
+        return const Color(0xFF00E676);
+      case 'Trial':
+        return Colors.cyanAccent;
+      case 'Blocked':
+        return Colors.redAccent;
+      default:
+        return Colors.orangeAccent;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _searchQuery.trim().toLowerCase();
+    final filteredRiders = _riders.where((r) {
+      if (q.isEmpty) return true;
+      final name = (r['name'] ?? '').toString().toLowerCase();
+      final phone = (r['phone'] ?? '').toString().toLowerCase();
+      final id = (r['id'] ?? '').toString();
+      return name.contains(q) || phone.contains(q) || id.contains(q);
+    }).toList();
+
+    return DefaultTabController(
+      length: 3,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Row(
+            children: [
+              ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.asset('assets/icon/app_logo.png', width: 30, height: 30, fit: BoxFit.cover)),
+              const SizedBox(width: 10),
+              const Text('OrderBaaz Admin', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            ],
           ),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Maintenance Mode (Server Work Photo)', style: TextStyle(fontWeight: FontWeight.bold)),
-                    value: _maintenance,
-                    activeColor: Colors.orange,
-                    onChanged: (v) => setState(() => _maintenance = v),
-                  ),
-                  ElevatedButton.icon(onPressed: _pickMaintPhoto, icon: const Icon(Icons.photo), label: const Text('Pick Photo from Gallery')),
-                  if (_maintB64.isNotEmpty)
-                    Padding(padding: const EdgeInsets.only(top: 8), child: SizedBox(height: 110, child: Image.memory(base64Decode(_maintB64.split(',').last)))),
-                ],
-              ),
+          actions: [
+            IconButton(
+              tooltip: 'Check Update',
+              icon: const Icon(Icons.system_update, color: Colors.cyanAccent),
+              onPressed: () => AppUpdater.checkForUpdate(context, manual: true),
             ),
+            IconButton(onPressed: _loadAll, icon: const Icon(Icons.refresh)),
+          ],
+          bottom: const TabBar(
+            indicatorColor: Color(0xFF00E676),
+            tabs: [
+              Tab(icon: Icon(Icons.people, size: 18), text: 'Riders'),
+              Tab(icon: Icon(Icons.payments, size: 18), text: 'Payments'),
+              Tab(icon: Icon(Icons.tune, size: 18), text: 'Controls'),
+            ],
           ),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        ),
+        body: Column(
+          children: [
+            if (_statusBanner.isNotEmpty)
+              Container(
+                width: double.infinity,
+                color: Colors.redAccent.withOpacity(0.2),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                child: Text('⚠️ $_statusBanner', style: const TextStyle(color: Colors.redAccent, fontSize: 12)),
+              ),
+            if (_loading) const LinearProgressIndicator(color: Color(0xFF00E676), minHeight: 2),
+            Expanded(
+              child: TabBarView(
                 children: [
-                  const Text('API KEYS, UPI & SUBSCRIPTION PLANS', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF00E676))),
-                  const SizedBox(height: 10),
-                  TextField(controller: _gkeyCtrl, decoration: const InputDecoration(labelText: 'GOOGLE_MAPS_API_KEY', border: OutlineInputBorder())),
-                  const SizedBox(height: 10),
-                  TextField(controller: _upiCtrl, decoration: const InputDecoration(labelText: 'Admin UPI ID for Rider Payments', border: OutlineInputBorder())),
-                  const SizedBox(height: 10),
-                  TextField(controller: _plansCtrl, maxLines: 3, decoration: const InputDecoration(labelText: 'Subscription Plans JSON (Edit Prices/Days)', border: OutlineInputBorder())),
-                  const SizedBox(height: 10),
-                  TextField(controller: _msgCtrl, decoration: const InputDecoration(labelText: 'Live Rider Broadcast Banner', border: OutlineInputBorder())),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00E676), foregroundColor: Colors.black),
-                      onPressed: _saveConfig,
-                      child: const Text('SAVE ALL SETTINGS LIVE', style: TextStyle(fontWeight: FontWeight.bold)),
-                    ),
+                  // TAB 1: OVERVIEW + SEARCHABLE RIDERS
+                  ListView(
+                    padding: const EdgeInsets.all(14),
+                    children: [
+                      GridView.count(
+                        crossAxisCount: 2,
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        childAspectRatio: 2.1,
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        children: [
+                          _statCard('Total Riders', _stats['total_riders'] ?? 0, Colors.cyanAccent, Icons.group),
+                          _statCard('Active Plans', _stats['active_subscriptions'] ?? 0, const Color(0xFF00E676), Icons.verified_user),
+                          _statCard('Expired/Pending', _stats['expired_or_pending'] ?? 0, Colors.orangeAccent, Icons.hourglass_bottom),
+                          _statCard('Orders Picked', _stats['total_orders_picked'] ?? 0, Colors.amberAccent, Icons.bolt),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _searchCtrl,
+                        onChanged: (v) => setState(() => _searchQuery = v),
+                        decoration: InputDecoration(
+                          hintText: 'Search by Name, Phone, or Rider ID...',
+                          prefixIcon: const Icon(Icons.search),
+                          suffixIcon: _searchQuery.isNotEmpty
+                              ? IconButton(
+                                  icon: const Icon(Icons.clear),
+                                  onPressed: () {
+                                    _searchCtrl.clear();
+                                    setState(() => _searchQuery = '');
+                                  },
+                                )
+                              : null,
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      if (filteredRiders.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Center(child: Text('No riders found.', style: TextStyle(color: Colors.white54))),
+                        ),
+                      ...filteredRiders.map((r) {
+                        final status = (r['plan_status'] ?? 'Expired').toString();
+                        final color = _statusColor(status);
+                        final isBlocked = r['is_blocked'] == true;
+                        return Card(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Expanded(
+                                      child: Text('#${r['id']} • ${r['name']} (${r['phone']})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                                    ),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                      decoration: BoxDecoration(color: color.withOpacity(0.15), borderRadius: BorderRadius.circular(8), border: Border.all(color: color)),
+                                      child: Text(status.toUpperCase(), style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.bold)),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Days Left: ${r['days_left']} | Expiry: ${r['expires_at']} | Orders: ${r['orders_picked'] ?? 0} | Device: ${r['device_id'].toString().isEmpty ? 'Unbound' : 'Locked'}',
+                                  style: const TextStyle(fontSize: 11, color: Colors.white70),
+                                ),
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    ElevatedButton(
+                                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00E676), foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), minimumSize: Size.zero),
+                                      onPressed: () => _riderAction(r['id'], 'activate', days: 7),
+                                      child: const Text('+7d', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                    ),
+                                    ElevatedButton(
+                                      style: ElevatedButton.styleFrom(backgroundColor: Colors.cyanAccent, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), minimumSize: Size.zero),
+                                      onPressed: () => _riderAction(r['id'], 'activate', days: 30),
+                                      child: const Text('+30d', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                    ),
+                                    OutlinedButton(
+                                      style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), minimumSize: Size.zero),
+                                      onPressed: () => _showCustomDaysDialog(r),
+                                      child: const Text('Custom', style: TextStyle(fontSize: 11)),
+                                    ),
+                                    OutlinedButton(
+                                      style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), minimumSize: Size.zero),
+                                      onPressed: () => _riderAction(r['id'], 'reset_device'),
+                                      child: const Text('Reset ID', style: TextStyle(fontSize: 11, color: Colors.amber)),
+                                    ),
+                                    OutlinedButton(
+                                      style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), minimumSize: Size.zero),
+                                      onPressed: () => _riderAction(r['id'], isBlocked ? 'unblock' : 'block'),
+                                      child: Text(isBlocked ? 'Unblock' : 'Suspend', style: TextStyle(fontSize: 11, color: isBlocked ? Colors.greenAccent : Colors.orangeAccent)),
+                                    ),
+                                    OutlinedButton(
+                                      style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), minimumSize: Size.zero),
+                                      onPressed: () => _confirmDeleteRider(r),
+                                      child: const Text('Delete', style: TextStyle(fontSize: 11, color: Colors.redAccent)),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }),
+                    ],
+                  ),
+
+                  // TAB 2: UPI PAYMENTS
+                  ListView(
+                    padding: const EdgeInsets.all(14),
+                    children: [
+                      if (_payments.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Center(child: Text('No UPI payment requests yet.', style: TextStyle(color: Colors.white54))),
+                        ),
+                      ..._payments.map((p) => Card(
+                        child: ListTile(
+                          title: Text('${p['rider_name']} (${p['rider_phone']}) — ₹${p['amount']}'),
+                          subtitle: Text('${p['plan_name']} (${p['days']}d) | UTR: ${p['utr_number']} | ${p['status']}'),
+                          trailing: p['status'] == 'pending'
+                              ? ElevatedButton(
+                                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00E676), foregroundColor: Colors.black),
+                                  onPressed: () async {
+                                    await http.post(Uri.parse('$BASE_URL/api/admin/approve-payment/${p['id']}'), headers: _headers);
+                                    _loadAll();
+                                  },
+                                  child: const Text('APPROVE', style: TextStyle(fontWeight: FontWeight.bold)),
+                                )
+                              : const Icon(Icons.verified, color: Colors.greenAccent),
+                        ),
+                      )),
+                    ],
+                  ),
+
+                  // TAB 3: BROADCAST, APP CONTROLS & HEALTH
+                  ListView(
+                    padding: const EdgeInsets.all(14),
+                    children: [
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('SERVER & DATABASE HEALTH', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF00E676))),
+                              const SizedBox(height: 8),
+                              ..._checks.map((c) => ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                leading: Icon(
+                                  c['status'] == 'working' ? Icons.check_circle : (c['status'] == 'warning' ? Icons.warning : Icons.error),
+                                  color: c['status'] == 'working' ? Colors.greenAccent : (c['status'] == 'warning' ? Colors.amber : Colors.redAccent),
+                                ),
+                                title: Text(c['key'], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                subtitle: Text('${c['detail']} (${c['latency_ms']}ms)'),
+                              )),
+                              if (_errors.isNotEmpty) ...[
+                                const Divider(),
+                                ..._errors.take(5).map((e) => Text('• [${e['component']}] ${e['error']}', style: const TextStyle(fontSize: 11, color: Colors.redAccent))),
+                              ]
+                            ],
+                          ),
+                        ),
+                      ),
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text('Global Maintenance Mode', style: TextStyle(fontWeight: FontWeight.bold)),
+                                value: _maintenance,
+                                activeColor: Colors.orange,
+                                onChanged: (v) => setState(() => _maintenance = v),
+                              ),
+                              TextField(controller: _maintMsgCtrl, decoration: const InputDecoration(labelText: 'Maintenance Message', border: OutlineInputBorder())),
+                              const SizedBox(height: 10),
+                              ElevatedButton.icon(onPressed: _pickMaintPhoto, icon: const Icon(Icons.photo), label: const Text('Pick Maintenance Photo')),
+                              if (_maintB64.isNotEmpty)
+                                Padding(padding: const EdgeInsets.only(top: 8), child: SizedBox(height: 100, child: Image.memory(base64Decode(_maintB64.split(',').last)))),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('BROADCAST, VERSION & API CONFIG', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF00E676))),
+                              const SizedBox(height: 10),
+                              TextField(controller: _msgCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'Live Rider Broadcast Banner', border: OutlineInputBorder())),
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Expanded(child: TextField(controller: _latestVerCtrl, decoration: const InputDecoration(labelText: 'Latest App Version', border: OutlineInputBorder()))),
+                                  const SizedBox(width: 10),
+                                  Column(
+                                    children: [
+                                      const Text('Force Update', style: TextStyle(fontSize: 11)),
+                                      Switch(value: _forceUpdate, activeColor: Colors.orange, onChanged: (v) => setState(() => _forceUpdate = v)),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              TextField(controller: _gkeyCtrl, decoration: const InputDecoration(labelText: 'GOOGLE_MAPS_API_KEY', border: OutlineInputBorder())),
+                              const SizedBox(height: 10),
+                              TextField(controller: _upiCtrl, decoration: const InputDecoration(labelText: 'Admin UPI ID', border: OutlineInputBorder())),
+                              const SizedBox(height: 10),
+                              TextField(controller: _plansCtrl, maxLines: 3, decoration: const InputDecoration(labelText: 'Subscription Plans JSON', border: OutlineInputBorder())),
+                              const SizedBox(height: 12),
+                              SizedBox(
+                                width: double.infinity,
+                                child: ElevatedButton(
+                                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00E676), foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 14)),
+                                  onPressed: _saveConfig,
+                                  child: const Text('SAVE ALL SETTINGS LIVE', style: TextStyle(fontWeight: FontWeight.bold)),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
             ),
-          ),
-          const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('RIDER UPI PAYMENTS', style: TextStyle(fontWeight: FontWeight.bold))),
-          ..._payments.map((p) => Card(
-            child: ListTile(
-              title: Text('${p['rider_name']} (${p['rider_phone']}) — ₹${p['amount']}'),
-              subtitle: Text('${p['plan_name']} (${p['days']}d) | UTR: ${p['utr_number']} | ${p['status']}'),
-              trailing: p['status'] == 'pending'
-                  ? ElevatedButton(
-                      onPressed: () async {
-                        await http.post(Uri.parse('$BASE_URL/api/admin/approve-payment/${p['id']}'), headers: _headers);
-                        _loadAll();
-                      },
-                      child: const Text('APPROVE'),
-                    )
-                  : const Icon(Icons.verified, color: Colors.greenAccent),
-            ),
-          )),
-          const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('ALL RIDERS (1-DEVICE LOCK CONTROL)', style: TextStyle(fontWeight: FontWeight.bold))),
-          ..._riders.map((r) => Card(
-            child: ListTile(
-              title: Text('${r['name']} (${r['phone']})'),
-              subtitle: Text('${r['active'] ? 'ACTIVE — ${r['days_left']}d left' : 'EXPIRED'} | Device: ${r['device_id'].toString().isEmpty ? 'Unbound' : 'Locked'}'),
-              trailing: Wrap(
-                spacing: 4,
-                children: [
-                  OutlinedButton(
-                    onPressed: () async {
-                      await http.post(Uri.parse('$BASE_URL/api/admin/rider-action'), headers: _headers, body: jsonEncode({'rider_id': r['id'], 'action': 'activate', 'days': 30}));
-                      _loadAll();
-                    },
-                    child: const Text('+30d'),
-                  ),
-                  OutlinedButton(
-                    onPressed: () async {
-                      await http.post(Uri.parse('$BASE_URL/api/admin/rider-action'), headers: _headers, body: jsonEncode({'rider_id': r['id'], 'action': 'reset_device'}));
-                      _loadAll();
-                    },
-                    child: const Text('Reset ID', style: TextStyle(color: Colors.amber)),
-                  ),
-                  OutlinedButton(
-                    onPressed: () async {
-                      await http.post(Uri.parse('$BASE_URL/api/admin/rider-action'), headers: _headers, body: jsonEncode({'rider_id': r['id'], 'action': 'block'}));
-                      _loadAll();
-                    },
-                    child: const Text('Block', style: TextStyle(color: Colors.redAccent)),
-                  ),
-                ],
-              ),
-            ),
-          )),
-        ],
+          ],
+        ),
       ),
     );
   }

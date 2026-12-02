@@ -17,11 +17,9 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
 import androidx.core.app.NotificationCompat
-import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
-import java.io.File
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
@@ -107,35 +105,11 @@ class MainActivity : FlutterActivity() {
                         result.success(false)
                     }
                 }
-                "getUpdateDir" -> {
-                    result.success(cacheDir.absolutePath)
-                }
                 "showUpdateNotification" -> {
                     val title = call.argument<String>("title") ?: "OrderBaaz Update Available"
                     val body = call.argument<String>("body") ?: "Tap to update to the latest version."
                     postUpdateNotification(title, body)
                     result.success(true)
-                }
-                "installApk" -> {
-                    val path = call.argument<String>("path") ?: ""
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
-                        val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
-                        startActivity(intent)
-                        result.success("PERMISSION_REQUIRED")
-                    } else {
-                        val file = File(path)
-                        if (!file.exists()) {
-                            result.error("NO_FILE", "APK file not found", null)
-                        } else {
-                            val apkUri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
-                            val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(apkUri, "application/vnd.android.package-archive")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            startActivity(installIntent)
-                            result.success("INSTALLING")
-                        }
-                    }
                 }
                 else -> result.notImplemented()
             }

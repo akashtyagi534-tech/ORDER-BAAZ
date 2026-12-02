@@ -38,7 +38,10 @@ class AppConfig(Base):
     support_whatsapp = Column(String(30), default="919999999999")
     plans_json = Column(Text, default='[{"id":"plan_7","name":"7 Days Starter","days":7,"price":149,"badge":"Trial"},{"id":"plan_30","name":"30 Days OrderBaaz Pro","days":30,"price":499,"badge":"Most Popular"},{"id":"plan_90","name":"90 Days Turbo Max","days":90,"price":1199,"badge":"Best Value"}]')
     maintenance_mode = Column(Boolean, default=False)
+    maintenance_message = Column(Text, default="Server upgrade in progress. Please check back shortly.")
     maintenance_image_b64 = Column(Text, default="")
+    latest_app_version = Column(String(40), default="4.0.8")
+    force_update = Column(Boolean, default=False)
     broadcast_message = Column(Text, default="OrderBaaz Pro v4.0 Turbo: Notification Wake-Jump + Multi-Store Auto-Rotation + 0.1s Voice Auto-Picker Active!")
 
 
@@ -51,6 +54,7 @@ class RiderUser(Base):
     city = Column(String(80), default="Jabalpur")
     device_id = Column(String(160), default="")
     is_blocked = Column(Boolean, default=False)
+    orders_picked = Column(Integer, default=0)
     sub_expires_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
@@ -73,11 +77,19 @@ Base.metadata.create_all(bind=engine)
 
 
 def run_safe_migrations():
+    statements = [
+        "ALTER TABLE rider_users ADD COLUMN device_id VARCHAR(160) DEFAULT ''",
+        "ALTER TABLE rider_users ADD COLUMN orders_picked INTEGER DEFAULT 0",
+        "ALTER TABLE app_config ADD COLUMN maintenance_message TEXT DEFAULT 'Server upgrade in progress.'",
+        "ALTER TABLE app_config ADD COLUMN latest_app_version VARCHAR(40) DEFAULT '4.0.8'",
+        "ALTER TABLE app_config ADD COLUMN force_update BOOLEAN DEFAULT FALSE",
+    ]
     with engine.begin() as conn:
-        try:
-            conn.execute(text("ALTER TABLE rider_users ADD COLUMN device_id VARCHAR(160) DEFAULT ''"))
-        except Exception:
-            pass
+        for stmt in statements:
+            try:
+                conn.execute(text(stmt))
+            except Exception:
+                pass
 
 
 run_safe_migrations()
@@ -139,6 +151,11 @@ class HotspotPingReq(BaseModel):
     lat: float
     lng: float
     payout: float = 0.0
+    phone: Optional[str] = ""
+
+
+class AdminLoginReq(BaseModel):
+    secret: str
 
 
 class AdminConfigUpdate(BaseModel):
@@ -148,7 +165,10 @@ class AdminConfigUpdate(BaseModel):
     support_whatsapp: Optional[str] = None
     plans_json: Optional[str] = None
     maintenance_mode: Optional[bool] = None
+    maintenance_message: Optional[str] = None
     maintenance_image_b64: Optional[str] = None
+    latest_app_version: Optional[str] = None
+    force_update: Optional[bool] = None
     broadcast_message: Optional[str] = None
 
 
@@ -156,6 +176,13 @@ class RiderActionReq(BaseModel):
     rider_id: int
     action: str
     days: int = 30
+
+
+def normalize_phone(raw: str) -> str:
+    digits = "".join(ch for ch in (raw or "") if ch.isdigit())
+    if len(digits) > 10 and digits.startswith("91"):
+        digits = digits[-10:]
+    return digits
 
 
 @app.get("/health")
@@ -172,7 +199,10 @@ def public_config(db: Session = Depends(get_db)):
         plans = []
     return {
         "maintenance_mode": cfg.maintenance_mode,
+        "maintenance_message": cfg.maintenance_message,
         "maintenance_image_b64": cfg.maintenance_image_b64,
+        "latest_app_version": cfg.latest_app_version,
+        "force_update": cfg.force_update,
         "upi_id": cfg.upi_id,
         "upi_qr_url": cfg.upi_qr_url,
         "support_whatsapp": cfg.support_whatsapp,
@@ -182,34 +212,7 @@ def public_config(db: Session = Depends(get_db)):
     }
 
 
-@app.post("/api/auth/login-or-register")
-def login_or_register(payload: AuthReq, db: Session = Depends(get_db)):
-    phone = payload.phone.strip()
-    dev_id = (payload.device_id or "").strip()
-    if len(phone) < 10:
-        raise HTTPException(status_code=400, detail="Valid 10-digit mobile number required")
-    user = db.query(RiderUser).filter(RiderUser.phone == phone).first()
-    if not user:
-        user = RiderUser(
-            name=payload.name.strip() or "Rider",
-            phone=phone,
-            password=payload.password.strip(),
-            city=payload.city.strip() or "Jabalpur",
-            device_id=dev_id,
-            sub_expires_at=datetime.utcnow() + timedelta(days=1),
-        )
-        db.add(user)
-        db.commit()
-        db.refresh(user)
-    else:
-        if user.password != payload.password.strip():
-            raise HTTPException(status_code=401, detail="Wrong password for this mobile number")
-        if user.device_id and dev_id and user.device_id != dev_id:
-            raise HTTPException(status_code=403, detail="Account locked to another phone! Ask Admin to Reset Device Lock.")
-        if not user.device_id and dev_id:
-            user.device_id = dev_id
-            db.commit()
-
+def _build_auth_response(user: RiderUser) -> dict:
     now = datetime.utcnow()
     is_active = (not user.is_blocked) and (user.sub_expires_at is not None and user.sub_expires_at > now)
     days_left = max(0, (user.sub_expires_at - now).days) if is_active else 0
@@ -221,7 +224,53 @@ def login_or_register(payload: AuthReq, db: Session = Depends(get_db)):
         "is_blocked": user.is_blocked,
         "subscription_active": is_active,
         "days_left": days_left,
+        "orders_picked": user.orders_picked or 0,
     }
+
+
+@app.post("/api/auth/login-or-register")
+@app.post("/api/login")
+@app.post("/api/register")
+def login_or_register(payload: AuthReq, db: Session = Depends(get_db)):
+    phone = normalize_phone(payload.phone)
+    password = (payload.password or "").strip()
+    dev_id = (payload.device_id or "").strip()
+    if len(phone) < 10:
+        raise HTTPException(status_code=400, detail="Valid 10-digit mobile number required")
+    if not password:
+        raise HTTPException(status_code=400, detail="Password is required")
+    user = db.query(RiderUser).filter(RiderUser.phone == phone).first()
+    if not user:
+        user = RiderUser(
+            name=(payload.name or "").strip() or "Rider",
+            phone=phone,
+            password=password,
+            city=(payload.city or "").strip() or "Jabalpur",
+            device_id=dev_id,
+            sub_expires_at=datetime.utcnow() + timedelta(days=1),
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+    else:
+        if user.is_blocked:
+            raise HTTPException(status_code=403, detail="Your account is suspended by Admin.")
+        if user.password != password:
+            raise HTTPException(status_code=401, detail="Wrong password for this mobile number")
+        if user.device_id and dev_id and user.device_id != dev_id:
+            raise HTTPException(status_code=403, detail="Account locked to another phone! Ask Admin to Reset Device Lock.")
+        if not user.device_id and dev_id:
+            user.device_id = dev_id
+            db.commit()
+
+    return _build_auth_response(user)
+
+
+@app.post("/api/admin/login")
+def admin_login(payload: AdminLoginReq):
+    if payload.secret.strip() != ADMIN_SECRET:
+        raise HTTPException(status_code=401, detail="Invalid Admin Secret")
+    return {"status": "ok", "role": "admin"}
 
 
 @app.get("/api/rider/status/{phone}")
@@ -271,7 +320,7 @@ def submit_payment(payload: PaymentSubmitReq, db: Session = Depends(get_db)):
 
 
 @app.post("/api/radar/ping-order")
-def ping_hotspot(payload: HotspotPingReq):
+def ping_hotspot(payload: HotspotPingReq, db: Session = Depends(get_db)):
     LIVE_HOTSPOTS.appendleft({
         "platform": payload.platform,
         "store_name": payload.store_name,
@@ -280,6 +329,12 @@ def ping_hotspot(payload: HotspotPingReq):
         "payout": payload.payout,
         "ts": time.time(),
     })
+    phone = normalize_phone(payload.phone or "")
+    if phone:
+        user = db.query(RiderUser).filter(RiderUser.phone == phone).first()
+        if user:
+            user.orders_picked = (user.orders_picked or 0) + 1
+            db.commit()
     return {"status": "recorded"}
 
 
@@ -390,7 +445,44 @@ def admin_overview(db: Session = Depends(get_db), _: None = Depends(verify_admin
     riders = db.query(RiderUser).order_by(RiderUser.id.desc()).all()
     payments = db.query(PaymentRequest).order_by(PaymentRequest.id.desc()).limit(40).all()
     now = datetime.utcnow()
+    rider_rows = []
+    active_count = 0
+    total_orders = 0
+    for r in riders:
+        is_active = (not r.is_blocked) and (r.sub_expires_at is not None and r.sub_expires_at > now)
+        days_left = max(0, (r.sub_expires_at - now).days) if (r.sub_expires_at and r.sub_expires_at > now) else 0
+        if is_active:
+            active_count += 1
+        orders = r.orders_picked or 0
+        total_orders += orders
+        if r.is_blocked:
+            plan_status = "Blocked"
+        elif is_active and days_left <= 1:
+            plan_status = "Trial"
+        elif is_active:
+            plan_status = "Active"
+        else:
+            plan_status = "Expired"
+        rider_rows.append({
+            "id": r.id,
+            "name": r.name,
+            "phone": r.phone,
+            "city": r.city,
+            "device_id": r.device_id or "",
+            "is_blocked": r.is_blocked,
+            "active": is_active,
+            "plan_status": plan_status,
+            "days_left": days_left,
+            "expires_at": r.sub_expires_at.strftime("%Y-%m-%d") if r.sub_expires_at else "N/A",
+            "orders_picked": orders,
+        })
     return {
+        "stats": {
+            "total_riders": len(riders),
+            "active_subscriptions": active_count,
+            "expired_or_pending": len(riders) - active_count,
+            "total_orders_picked": total_orders,
+        },
         "config": {
             "google_maps_api_key": cfg.google_maps_api_key,
             "upi_id": cfg.upi_id,
@@ -398,22 +490,13 @@ def admin_overview(db: Session = Depends(get_db), _: None = Depends(verify_admin
             "support_whatsapp": cfg.support_whatsapp,
             "plans_json": cfg.plans_json,
             "maintenance_mode": cfg.maintenance_mode,
+            "maintenance_message": cfg.maintenance_message,
             "maintenance_image_b64": cfg.maintenance_image_b64,
+            "latest_app_version": cfg.latest_app_version,
+            "force_update": cfg.force_update,
             "broadcast_message": cfg.broadcast_message,
         },
-        "riders": [
-            {
-                "id": r.id,
-                "name": r.name,
-                "phone": r.phone,
-                "city": r.city,
-                "device_id": r.device_id or "",
-                "is_blocked": r.is_blocked,
-                "active": (not r.is_blocked) and (r.sub_expires_at is not None and r.sub_expires_at > now),
-                "days_left": max(0, (r.sub_expires_at - now).days) if (r.sub_expires_at and r.sub_expires_at > now) else 0,
-            }
-            for r in riders
-        ],
+        "riders": rider_rows,
         "payments": [
             {
                 "id": p.id,
@@ -499,10 +582,26 @@ def admin_rider_action(payload: RiderActionReq, db: Session = Depends(get_db), _
         user.is_blocked = False
     elif payload.action == "block":
         user.is_blocked = True
+    elif payload.action == "unblock":
+        user.is_blocked = False
     elif payload.action == "reset_device":
         user.device_id = ""
+    elif payload.action == "delete":
+        db.delete(user)
+        db.commit()
+        return {"status": "deleted"}
     db.commit()
     return {"status": "updated"}
+
+
+@app.delete("/api/admin/rider/{rider_id}")
+def delete_rider(rider_id: int, db: Session = Depends(get_db), _: None = Depends(verify_admin)):
+    user = db.query(RiderUser).filter(RiderUser.id == rider_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Rider not found")
+    db.delete(user)
+    db.commit()
+    return {"status": "deleted"}
 
 
 @app.post("/api/admin/approve-payment/{payment_id}")

@@ -113,6 +113,7 @@ jobs:
               <string name="accessibility_service_desc">OrderBaaz Pro 0.1s Screen Reader &amp; Turbo Auto-Picker</string>
           </resources>
           XML
+          rm -rf android/app/src/main/kotlin/com/orderbaaz/orderbaaz_pro
           python3 -c '
           import os, re
           p = "android/app/src/main/AndroidManifest.xml"
@@ -124,18 +125,8 @@ jobs:
               <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
               <uses-permission android:name="android.permission.WAKE_LOCK"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
-              <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n"""
-          svc = """        <provider
-                  android:name="androidx.core.content.FileProvider"
-                  android:authorities="${applicationId}.fileprovider"
-                  android:exported="false"
-                  android:grantUriPermissions="true">
-                  <meta-data
-                      android:name="android.support.FILE_PROVIDER_PATHS"
-                      android:resource="@xml/file_paths"/>
-              </provider>
-              <service
+          svc = """        <service
                   android:name=".OrderAutoAcceptService"
                   android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
                   android:exported="true">
@@ -168,6 +159,8 @@ jobs:
           groovy_path = "android/app/build.gradle"
           if os.path.exists(kts_path):
               g = open(kts_path).read()
+              g = g.replace("namespace = \"com.orderbaaz.orderbaaz_pro\"", "namespace = \"com.orderbaaz.pro\"")
+              g = g.replace("applicationId = \"com.orderbaaz.orderbaaz_pro\"", "applicationId = \"com.orderbaaz.pro\"")
               signing_block = """    signingConfigs {
                   create("release") {
                       storeFile = file("orderbaaz-release.jks")
@@ -182,6 +175,8 @@ jobs:
               open(kts_path, "w").write(g)
           elif os.path.exists(groovy_path):
               g = open(groovy_path).read()
+              g = g.replace("namespace \"com.orderbaaz.orderbaaz_pro\"", "namespace \"com.orderbaaz.pro\"")
+              g = g.replace("applicationId \"com.orderbaaz.orderbaaz_pro\"", "applicationId \"com.orderbaaz.pro\"")
               signing_block = """    signingConfigs {
                   release {
                       storeFile file("orderbaaz-release.jks")
@@ -196,10 +191,38 @@ jobs:
               open(groovy_path, "w").write(g)
           '
           flutter pub get
+          flutter analyze --no-fatal-infos
           flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }} --dart-define=APP_MODE=client --dart-define=APP_BUILD=${{ github.run_number }}
           cp build/app/outputs/flutter-apk/app-release.apk ../OrderBaaz-Client-arm64.apk
 
-          sed -i 's/android:label="OrderBaaz Pro"/android:label="OrderBaaz Admin"/' android/app/src/main/AndroidManifest.xml
+          python3 -c '
+          import os, re
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p).read()
+          s = s.replace("android:label=\"OrderBaaz Pro\"", "android:label=\"OrderBaaz Admin\"")
+          for perm in [
+              "ACCESS_FINE_LOCATION",
+              "ACCESS_COARSE_LOCATION",
+              "ACCESS_MOCK_LOCATION",
+              "SYSTEM_ALERT_WINDOW",
+              "WAKE_LOCK",
+              "FOREGROUND_SERVICE",
+              "REQUEST_INSTALL_PACKAGES",
+              "QUERY_ALL_PACKAGES",
+              "BIND_ACCESSIBILITY_SERVICE",
+              "BIND_NOTIFICATION_LISTENER_SERVICE",
+          ]:
+              s = re.sub(r"\s*<uses-permission[^>]*android:name=\"android\.permission\." + perm + r"\"[^>]*/>\n?", "\n", s)
+          s = re.sub(r"\s*<service\b.*?</service>", "", s, flags=re.DOTALL)
+          open(p, "w").write(s)
+
+          for path in ("android/app/build.gradle.kts", "android/app/build.gradle"):
+              if os.path.exists(path):
+                  g = open(path).read()
+                  g = g.replace("applicationId = \"com.orderbaaz.pro\"", "applicationId = \"com.orderbaaz.admin\"")
+                  g = g.replace("applicationId \"com.orderbaaz.pro\"", "applicationId \"com.orderbaaz.admin\"")
+                  open(path, "w").write(g)
+          '
           sed -i 's/<string name="app_name">OrderBaaz Pro<\/string>/<string name="app_name">OrderBaaz Admin<\/string>/' android/app/src/main/res/values/strings.xml
           flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }} --dart-define=APP_MODE=admin --dart-define=APP_BUILD=${{ github.run_number }}
           cp build/app/outputs/flutter-apk/app-release.apk ../OrderBaaz-Admin-arm64.apk
