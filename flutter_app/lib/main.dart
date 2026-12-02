@@ -324,11 +324,18 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
 
   Future<void> _initSession() async {
     if (mounted) setState(() => _splashStep = 0);
-    try {
-      _deviceId = await platformChannel.invokeMethod<String>('getDeviceId') ?? '';
-    } catch (_) {}
-
     final prefs = await SharedPreferences.getInstance();
+    final savedDevId = prefs.getString('persistent_device_id') ?? '';
+    if (savedDevId.isNotEmpty) {
+      _deviceId = savedDevId;
+    } else {
+      try {
+        _deviceId = await platformChannel.invokeMethod<String>('getDeviceId') ?? '';
+      } catch (_) {}
+      if (_deviceId.isNotEmpty) {
+        await prefs.setString('persistent_device_id', _deviceId);
+      }
+    }
     _riderId = prefs.getInt('rider_id');
     _phone = prefs.getString('rider_phone');
     _name = prefs.getString('rider_name') ?? '';
@@ -1503,11 +1510,55 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
                   const Text('1-Device Security Lock', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
                   const SizedBox(height: 8),
                   const Text('This account is bound to another handset. Ask Admin to Reset Device ID.', textAlign: TextAlign.center, style: TextStyle(color: Color(0xFF64748B))),
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Rider: ${_name.isEmpty ? 'Rider' : _name} (ID #${_riderId ?? 'N/A'})', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Color(0xFF0F172A))),
+                        const SizedBox(height: 2),
+                        Text('Mobile: ${_phone ?? 'Unknown'}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Color(0xFF2563EB))),
+                        if (_deviceId.isNotEmpty)
+                          Text('Handset ID: $_deviceId', style: const TextStyle(fontSize: 11, fontFamily: 'monospace', color: Color(0xFF64748B))),
+                      ],
+                    ),
+                  ),
                   const SizedBox(height: 16),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
-                    onPressed: _refreshStatus,
-                    child: const Text('Check Again'),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+                          onPressed: _refreshStatus,
+                          child: const Text('Check Again'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () async {
+                            final prefs = await SharedPreferences.getInstance();
+                            await prefs.remove('rider_id');
+                            await prefs.remove('rider_phone');
+                            await prefs.remove('rider_name');
+                            setState(() {
+                              _riderId = null;
+                              _phone = null;
+                              _deviceLocked = false;
+                              _subActive = false;
+                            });
+                          },
+                          child: const Text('Logout'),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -2889,6 +2940,21 @@ class _AdminShellState extends State<AdminShell> {
     }
   }
 
+  Future<void> _resetAllDevices() async {
+    try {
+      final res = await http.post(Uri.parse('$baseUrl/api/admin/reset-all-devices'), headers: _headers);
+      if (res.statusCode == 200) {
+        final d = jsonDecode(res.body);
+        _snack('Reset Device Lock for ${d['count'] ?? 0} riders!');
+        _loadAll();
+      } else {
+        _snack('Reset failed: HTTP ${res.statusCode}');
+      }
+    } catch (e) {
+      _snack('Reset error: $e');
+    }
+  }
+
   Future<void> _riderAction(int riderId, String action, {int days = 30, String? planTier}) async {
     try {
       final res = await http.post(
@@ -3192,6 +3258,22 @@ class _AdminShellState extends State<AdminShell> {
                         ],
                       ),
                       const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: const Color(0xFFFEF2F2),
+                            foregroundColor: const Color(0xFFDC2626),
+                            side: const BorderSide(color: Color(0xFFFCA5A5)),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
+                          onPressed: _resetAllDevices,
+                          icon: const Icon(Icons.phonelink_erase, size: 18),
+                          label: const Text('Reset All Device IDs (Unlock All Handsets)', style: TextStyle(fontWeight: FontWeight.w800)),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
                       Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
@@ -3339,6 +3421,14 @@ class _AdminShellState extends State<AdminShell> {
                                           Text(
                                             '$remLabel • Expiry: ${r['expires_at']} • Orders: ${r['orders_picked'] ?? 0}',
                                             style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: remColor),
+                                          ),
+                                          Text(
+                                            (r['device_id'] ?? '').toString().isEmpty ? '🔓 Device: Unlocked' : '🔒 Device: ${r['device_id']}',
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontFamily: 'monospace',
+                                              color: (r['device_id'] ?? '').toString().isEmpty ? const Color(0xFF059669) : const Color(0xFF64748B),
+                                            ),
                                           ),
                                         ],
                                       ),

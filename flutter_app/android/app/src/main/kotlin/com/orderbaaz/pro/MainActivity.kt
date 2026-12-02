@@ -34,8 +34,15 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "getDeviceId" -> {
-                    val id = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown_device"
-                    result.success(id)
+                    val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                    val cached = prefs.getString("flutter.persistent_device_id", "") ?: ""
+                    if (cached.isNotEmpty()) {
+                        result.success(cached)
+                    } else {
+                        val rawId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown_device"
+                        prefs.edit().putString("flutter.persistent_device_id", rawId).apply()
+                        result.success(rawId)
+                    }
                 }
                 "setKeepScreenOn" -> {
                     val enabled = call.argument<Boolean>("enabled") ?: false

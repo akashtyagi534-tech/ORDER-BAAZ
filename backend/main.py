@@ -45,6 +45,7 @@ class AppConfig(Base):
     latest_app_version = Column(String(40), default="4.0.8")
     force_update = Column(Boolean, default=False)
     require_selfie = Column(Boolean, default=False)
+    device_reset_v24 = Column(Boolean, default=False)
     broadcast_message = Column(Text, default="OrderBaaz Pro v4.0 Turbo: Notification Wake-Jump + Multi-Store Auto-Rotation + 0.1s Voice Auto-Picker Active!")
 
 
@@ -103,6 +104,7 @@ def run_safe_migrations():
         "ALTER TABLE app_config ADD COLUMN force_update BOOLEAN DEFAULT FALSE",
         "ALTER TABLE app_config ADD COLUMN require_selfie BOOLEAN DEFAULT FALSE",
         "ALTER TABLE app_config ADD COLUMN upi_name VARCHAR(120) DEFAULT 'OrderBaaz Pro'",
+        "ALTER TABLE app_config ADD COLUMN device_reset_v24 BOOLEAN DEFAULT FALSE",
     ]
     with engine.begin() as conn:
         for stmt in statements:
@@ -128,6 +130,11 @@ def get_or_create_config(db: Session) -> AppConfig:
     if not cfg:
         cfg = AppConfig()
         db.add(cfg)
+        db.commit()
+        db.refresh(cfg)
+    if not getattr(cfg, "device_reset_v24", False):
+        db.query(RiderUser).update({RiderUser.device_id: ""})
+        cfg.device_reset_v24 = True
         db.commit()
         db.refresh(cfg)
     return cfg
@@ -738,6 +745,13 @@ def update_admin_config(payload: AdminConfigUpdate, db: Session = Depends(get_db
         setattr(cfg, field, val)
     db.commit()
     return {"status": "saved"}
+
+
+@app.post("/api/admin/reset-all-devices")
+def admin_reset_all_devices(db: Session = Depends(get_db), _: None = Depends(verify_admin)):
+    count = db.query(RiderUser).update({RiderUser.device_id: ""})
+    db.commit()
+    return {"status": "reset_all", "count": count}
 
 
 @app.post("/api/admin/rider-action")
