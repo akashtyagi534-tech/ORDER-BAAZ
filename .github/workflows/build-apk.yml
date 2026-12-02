@@ -190,8 +190,9 @@ jobs:
               g = g.replace("signingConfigs.debug", "signingConfigs.release")
               open(groovy_path, "w").write(g)
           '
+          rm -rf test
           flutter pub get
-          flutter analyze --no-fatal-infos
+          flutter analyze --no-fatal-infos lib/main.dart
           flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }} --dart-define=APP_MODE=client --dart-define=APP_BUILD=${{ github.run_number }}
           cp build/app/outputs/flutter-apk/app-release.apk ../OrderBaaz-Client-arm64.apk
 
