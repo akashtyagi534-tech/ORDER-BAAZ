@@ -167,6 +167,7 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
   int _splashStep = 0;
   bool _loading = true;
 
+  int? _riderId;
   String? _phone;
   String _name = '';
   String _city = 'Jabalpur';
@@ -325,6 +326,7 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
     } catch (_) {}
 
     final prefs = await SharedPreferences.getInstance();
+    _riderId = prefs.getInt('rider_id');
     _phone = prefs.getString('rider_phone');
     _name = prefs.getString('rider_name') ?? '';
     _city = prefs.getString('rider_city') ?? 'Jabalpur';
@@ -460,13 +462,31 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
   }
 
   Future<void> _refreshStatus() async {
-    if (_phone == null) return;
+    if (_phone == null && _riderId == null) return;
     try {
-      final res = await http.get(Uri.parse('$baseUrl/api/rider/status/$_phone?device_id=$_deviceId')).timeout(const Duration(seconds: 15));
+      final res = await http
+          .post(
+            Uri.parse('$baseUrl/api/rider/status'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'rider_id': _riderId,
+              'mobile': _phone ?? '',
+              'phone': _phone ?? '',
+              'device_id': _deviceId,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
       if (res.statusCode == 200) {
         final d = jsonDecode(res.body);
+        final prefs = await SharedPreferences.getInstance();
+        if (d['rider_id'] != null) await prefs.setInt('rider_id', d['rider_id']);
+        if (d['phone'] != null) await prefs.setString('rider_phone', d['phone']);
+        if (d['name'] != null) await prefs.setString('rider_name', d['name']);
         if (mounted) {
           setState(() {
+            _riderId = d['rider_id'] ?? _riderId;
+            _phone = d['phone'] ?? _phone;
+            _name = d['name'] ?? _name;
             _subActive = d['subscription_active'] ?? false;
             _deviceMismatch = d['device_mismatch'] ?? false;
             _daysLeft = d['days_left'] ?? 0;
@@ -479,6 +499,18 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
             _maintenanceMsg = d['maintenance_message'] ?? _maintenanceMsg;
             _maintenanceB64 = d['maintenance_image_b64'] ?? '';
             _broadcast = d['broadcast_message'] ?? '';
+          });
+        }
+      } else if (res.statusCode == 404) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove('rider_id');
+        await prefs.remove('rider_phone');
+        await prefs.remove('rider_name');
+        if (mounted) {
+          setState(() {
+            _riderId = null;
+            _phone = null;
+            _subActive = false;
           });
         }
       }
@@ -542,9 +574,13 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
       if (res.statusCode == 200) {
         final d = jsonDecode(res.body);
         final prefs = await SharedPreferences.getInstance();
+        if (d['rider_id'] != null) {
+          await prefs.setInt('rider_id', (d['rider_id'] as num).toInt());
+        }
         await prefs.setString('rider_phone', d['phone']);
         await prefs.setString('rider_name', d['name']);
         setState(() {
+          _riderId = (d['rider_id'] as num?)?.toInt();
           _phone = d['phone'];
           _name = d['name'];
           _subActive = d['subscription_active'] ?? false;
@@ -578,29 +614,58 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
 
   Future<void> _redeemKey() async {
     final code = _keyCtrl.text.trim().toUpperCase();
-    if (code.isEmpty || _phone == null) {
+    if (code.isEmpty || (_phone == null && _riderId == null)) {
       _snack('Enter a valid Activation Key');
       return;
     }
     try {
-      final res = await http.post(
-        Uri.parse('$baseUrl/api/redeem-key'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'phone': _phone, 'code': code}),
-      );
+      final res = await http
+          .post(
+            Uri.parse('$baseUrl/api/redeem-key'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'rider_id': _riderId,
+              'mobile': _phone,
+              'phone': _phone,
+              'name': _name,
+              'key_code': code,
+              'code': code,
+              'device_id': _deviceId,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
       if (res.statusCode == 200) {
         final d = jsonDecode(res.body);
         _keyCtrl.clear();
+        final prefs = await SharedPreferences.getInstance();
+        if (d['rider_id'] != null) {
+          await prefs.setInt('rider_id', (d['rider_id'] as num).toInt());
+        }
+        if (d['phone'] != null) {
+          await prefs.setString('rider_phone', d['phone']);
+        }
+        if (d['name'] != null) {
+          await prefs.setString('rider_name', d['name']);
+        }
         setState(() {
-          _subActive = true;
+          _riderId = (d['rider_id'] as num?)?.toInt() ?? _riderId;
+          _phone = d['phone'] ?? _phone;
+          _name = d['name'] ?? _name;
+          _subActive = d['subscription_active'] ?? true;
           _daysLeft = d['days_left'] ?? _daysLeft;
+          _planTier = d['plan_tier'] ?? _planTier;
           _syncExpiry(d['subscription_expires_at'], d['remaining_seconds']);
         });
         _snack('Key Redeemed! +${d['days_added']} Days Activated');
+        await _loadNearbyStores();
         await _refreshStatus();
       } else {
-        final d = jsonDecode(res.body);
-        _snack(d['detail'] ?? 'Key invalid');
+        String errMsg = 'Key invalid';
+        try {
+          final d = jsonDecode(res.body);
+          errMsg = (d['detail'] ?? errMsg).toString();
+        } catch (_) {}
+        _snack(errMsg);
       }
     } catch (e) {
       _snack('Error redeeming key: $e');
@@ -1147,7 +1212,33 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
               const Text('Activate OrderBaaz Pro', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: Color(0xFF0F172A))),
             ],
           ),
-          actions: [IconButton(onPressed: _refreshStatus, icon: const Icon(Icons.refresh, color: Color(0xFF2563EB)))],
+          actions: [
+            IconButton(
+              tooltip: 'Refresh Plan Status',
+              onPressed: () async {
+                await _fetchPublicConfig();
+                await _refreshStatus();
+              },
+              icon: const Icon(Icons.refresh, color: Color(0xFF2563EB)),
+            ),
+            IconButton(
+              tooltip: 'Logout / Back to Login',
+              onPressed: () async {
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.remove('rider_id');
+                await prefs.remove('rider_phone');
+                await prefs.remove('rider_name');
+                if (mounted) {
+                  setState(() {
+                    _riderId = null;
+                    _phone = null;
+                    _subActive = false;
+                  });
+                }
+              },
+              icon: const Icon(Icons.logout, color: Color(0xFFEF4444)),
+            ),
+          ],
         ),
         body: ListView(
           padding: const EdgeInsets.all(16),
@@ -2242,8 +2333,14 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
             title: const Text('Logout Rider Account', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFEF4444))),
             onTap: () async {
               final prefs = await SharedPreferences.getInstance();
+              await prefs.remove('rider_id');
               await prefs.remove('rider_phone');
-              setState(() => _phone = null);
+              await prefs.remove('rider_name');
+              setState(() {
+                _riderId = null;
+                _phone = null;
+                _subActive = false;
+              });
             },
           ),
         ),
@@ -2942,12 +3039,31 @@ class _AdminShellState extends State<AdminShell> {
                         child: ListTile(
                           title: Text('${k['code']} (${k['days']} Days)', style: const TextStyle(fontWeight: FontWeight.w800, fontFamily: 'monospace')),
                           subtitle: Text(k['is_used'] == true ? 'Used by ${k['used_by_phone']}' : 'Unused • Created ${k['created_at']}'),
-                          trailing: IconButton(
-                            icon: const Icon(Icons.copy, color: Color(0xFF2563EB)),
-                            onPressed: () {
-                              Clipboard.setData(ClipboardData(text: k['code']));
-                              _snack('Copied ${k['code']}');
-                            },
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: 'Copy Key',
+                                icon: const Icon(Icons.copy, color: Color(0xFF2563EB)),
+                                onPressed: () {
+                                  Clipboard.setData(ClipboardData(text: k['code']));
+                                  _snack('Copied ${k['code']}');
+                                },
+                              ),
+                              IconButton(
+                                tooltip: 'Share on WhatsApp',
+                                icon: const Icon(Icons.share, color: Color(0xFF16A34A)),
+                                onPressed: () async {
+                                  final msg = Uri.encodeComponent(
+                                    'OrderBaaz Pro Activation Key: ${k['code']} (${k['days']} Days)\n\nOpen OrderBaaz Pro -> Paste key in "Use Key" -> Tap Activate!',
+                                  );
+                                  await launchUrl(
+                                    Uri.parse('https://wa.me/?text=$msg'),
+                                    mode: LaunchMode.externalApplication,
+                                  );
+                                },
+                              ),
+                            ],
                           ),
                         ),
                       )),

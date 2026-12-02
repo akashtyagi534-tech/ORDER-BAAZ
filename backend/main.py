@@ -196,12 +196,26 @@ class GenerateKeyReq(BaseModel):
 
 
 class RedeemKeyReq(BaseModel):
-    phone: str
-    code: str
+    rider_id: Optional[int] = None
+    phone: Optional[str] = ""
+    mobile: Optional[str] = ""
+    name: Optional[str] = "Rider"
+    code: Optional[str] = ""
+    key_code: Optional[str] = ""
+    device_id: Optional[str] = ""
+
+
+class RiderStatusReq(BaseModel):
+    rider_id: Optional[int] = None
+    phone: Optional[str] = ""
+    mobile: Optional[str] = ""
+    device_id: Optional[str] = ""
 
 
 class RiderActionReq(BaseModel):
-    rider_id: int
+    rider_id: Optional[int] = None
+    mobile: Optional[str] = None
+    phone: Optional[str] = None
     action: str
     days: int = 30
     plan_tier: Optional[str] = None
@@ -361,17 +375,28 @@ def admin_login(payload: AdminLoginReq):
     return {"status": "ok", "role": "admin"}
 
 
-@app.get("/api/rider/status/{phone}")
-def rider_status(phone: str, device_id: str = "", db: Session = Depends(get_db)):
-    cfg = get_or_create_config(db)
-    user = db.query(RiderUser).filter(RiderUser.phone == phone.strip()).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="Rider not found")
+def _find_rider(db: Session, rider_id: Optional[int] = None, phone_raw: str = "") -> Optional[RiderUser]:
+    if rider_id:
+        u = db.query(RiderUser).filter(RiderUser.id == rider_id).first()
+        if u:
+            return u
+    norm = normalize_phone(phone_raw)
+    if norm:
+        u = db.query(RiderUser).filter(RiderUser.phone == norm).first()
+        if u:
+            return u
+    return None
+
+
+def _build_rider_status_response(cfg: AppConfig, user: RiderUser, device_id: str) -> dict:
     device_mismatch = bool(user.device_id and device_id and user.device_id != device_id)
     now = datetime.utcnow()
     exp_iso, rem_sec, days_left = _expiry_meta(user.sub_expires_at, now)
     is_active = (not user.is_blocked) and (not device_mismatch) and (rem_sec > 0)
     return {
+        "rider_id": user.id,
+        "name": user.name,
+        "phone": user.phone,
         "subscription_active": is_active,
         "is_blocked": user.is_blocked,
         "device_mismatch": device_mismatch,
@@ -385,6 +410,24 @@ def rider_status(phone: str, device_id: str = "", db: Session = Depends(get_db))
         "maintenance_image_b64": cfg.maintenance_image_b64,
         "broadcast_message": cfg.broadcast_message,
     }
+
+
+@app.get("/api/rider/status/{phone}")
+def rider_status(phone: str, device_id: str = "", db: Session = Depends(get_db)):
+    cfg = get_or_create_config(db)
+    user = _find_rider(db, phone_raw=phone)
+    if not user:
+        raise HTTPException(status_code=404, detail="Rider account not found")
+    return _build_rider_status_response(cfg, user, device_id)
+
+
+@app.post("/api/rider/status")
+def rider_status_post(payload: RiderStatusReq, db: Session = Depends(get_db)):
+    cfg = get_or_create_config(db)
+    user = _find_rider(db, rider_id=payload.rider_id, phone_raw=(payload.mobile or payload.phone or ""))
+    if not user:
+        raise HTTPException(status_code=404, detail="Rider account not found")
+    return _build_rider_status_response(cfg, user, (payload.device_id or "").strip())
 
 
 @app.post("/api/rider/submit-payment")
@@ -670,7 +713,7 @@ def update_admin_config(payload: AdminConfigUpdate, db: Session = Depends(get_db
 @app.post("/api/admin/rider-action")
 @app.post("/api/admin/subscription")
 def admin_rider_action(payload: RiderActionReq, db: Session = Depends(get_db), _: None = Depends(verify_admin)):
-    user = db.query(RiderUser).filter(RiderUser.id == payload.rider_id).first()
+    user = _find_rider(db, rider_id=payload.rider_id, phone_raw=(payload.mobile or payload.phone or ""))
     if not user:
         raise HTTPException(status_code=404, detail="Rider not found")
     now = datetime.utcnow()
@@ -693,7 +736,14 @@ def admin_rider_action(payload: RiderActionReq, db: Session = Depends(get_db), _
         db.commit()
         return {"status": "deleted"}
     db.commit()
-    return {"status": "updated"}
+    exp_iso, rem_sec, days_left = _expiry_meta(user.sub_expires_at, now)
+    return {
+        "status": "updated",
+        "rider_id": user.id,
+        "days_left": days_left,
+        "subscription_expires_at": exp_iso,
+        "remaining_seconds": rem_sec,
+    }
 
 
 @app.delete("/api/admin/rider/{rider_id}")
@@ -737,29 +787,46 @@ def list_activation_keys(db: Session = Depends(get_db), _: None = Depends(verify
 
 @app.post("/api/redeem-key")
 def redeem_activation_key(payload: RedeemKeyReq, db: Session = Depends(get_db)):
-    phone = normalize_phone(payload.phone)
-    code = payload.code.strip().upper()
-    if not phone or not code:
-        raise HTTPException(status_code=400, detail="Phone and activation key required")
-    user = db.query(RiderUser).filter(RiderUser.phone == phone).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="Rider account not found")
+    phone = normalize_phone(payload.mobile or payload.phone or "")
+    code = (payload.key_code or payload.code or "").strip().upper()
+    if not code:
+        raise HTTPException(status_code=400, detail="Activation key required")
     ak = db.query(ActivationKey).filter(ActivationKey.code == code).first()
     if not ak:
         raise HTTPException(status_code=404, detail="Invalid activation key")
     if ak.is_used:
         raise HTTPException(status_code=400, detail="Activation key already redeemed")
+
+    user = _find_rider(db, rider_id=payload.rider_id, phone_raw=phone)
+    if not user:
+        if len(phone) < 10:
+            raise HTTPException(status_code=400, detail="Valid 10-digit mobile number required")
+        user = RiderUser(
+            name=(payload.name or "").strip() or "Rider",
+            phone=phone,
+            password=phone[-4:],
+            device_id=(payload.device_id or "").strip(),
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+
     now = datetime.utcnow()
     base = user.sub_expires_at if (user.sub_expires_at and user.sub_expires_at > now) else now
     user.sub_expires_at = base + timedelta(days=ak.days)
     user.is_blocked = False
     ak.is_used = True
-    ak.used_by_phone = phone
+    ak.used_by_phone = user.phone
     ak.used_at = now
     db.commit()
     exp_iso, rem_sec, days_left = _expiry_meta(user.sub_expires_at, now)
     return {
         "status": "redeemed",
+        "rider_id": user.id,
+        "name": user.name,
+        "phone": user.phone,
+        "subscription_active": True,
+        "plan_tier": user.plan_tier or "Normal",
         "days_added": ak.days,
         "days_left": days_left,
         "subscription_expires_at": exp_iso,
