@@ -170,6 +170,7 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
   bool _notifWakeGranted = false;
   bool _overlayGranted = false;
   bool _batteryExempt = false;
+  bool _engineRunning = true;
 
   String _selectedPlatform = 'zomato';
   int _reactionMs = 165;
@@ -344,14 +345,14 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
 
   Future<void> _saveRulesToPrefs() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('auto_pick_enabled', true);
+    await prefs.setBool('auto_pick_enabled', _engineRunning);
     await prefs.setString('filter_mode', _minFareFilter ? 'min' : 'all');
     await prefs.setInt('min_price', _minFare);
     await prefs.setInt('reaction_delay_ms', _reactionMs);
     await prefs.setDouble('pickup_range_km', _pickupRangeKm);
     await prefs.setDouble('drop_range_km', _dropRangeKm);
     await prefs.setString('home_area', _homeArea);
-    await prefs.setBool('toggle_zomato', _selectedPlatform == 'zomato' || true);
+    await prefs.setBool('toggle_zomato', true);
     await prefs.setBool('toggle_swiggy', true);
     await prefs.setBool('toggle_blinkit', true);
     await prefs.setBool('toggle_zepto', true);
@@ -1211,26 +1212,34 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Active • $_vehicle • 24×7 Background',
+                      '${_engineRunning ? "Active" : "Paused"} • $_vehicle • 24×7 Background',
                       style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12, fontWeight: FontWeight.w500),
                     ),
                   ],
                 ),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF10B981).withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: const Color(0xFF10B981), width: 1.3),
-                ),
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.circle, color: Color(0xFF22C55E), size: 9),
-                    SizedBox(width: 6),
-                    Text('LIVE', style: TextStyle(color: Color(0xFF4ADE80), fontWeight: FontWeight.w800, fontSize: 12)),
-                  ],
+              InkWell(
+                onTap: () async {
+                  setState(() => _engineRunning = !_engineRunning);
+                  await _saveRulesToPrefs();
+                  _addLog('Engine toggled ${_engineRunning ? "ON (LIVE)" : "OFF (PAUSED)"}');
+                },
+                borderRadius: BorderRadius.circular(20),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: (_engineRunning ? const Color(0xFF10B981) : const Color(0xFFF59E0B)).withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: _engineRunning ? const Color(0xFF10B981) : const Color(0xFFF59E0B), width: 1.3),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.circle, color: _engineRunning ? const Color(0xFF22C55E) : const Color(0xFFFBBF24), size: 9),
+                      const SizedBox(width: 6),
+                      Text(_engineRunning ? 'LIVE' : 'OFF', style: TextStyle(color: _engineRunning ? const Color(0xFF4ADE80) : const Color(0xFFFBBF24), fontWeight: FontWeight.w800, fontSize: 12)),
+                    ],
+                  ),
                 ),
               ),
             ],

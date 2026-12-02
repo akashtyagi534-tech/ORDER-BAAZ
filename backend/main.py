@@ -215,6 +215,7 @@ def health():
 
 
 @app.get("/api/config")
+@app.get("/api/app/config")
 def public_config(db: Session = Depends(get_db)):
     cfg = get_or_create_config(db)
     try:
@@ -465,6 +466,7 @@ def verify_admin(x_admin_secret: str = Header(default="")):
 
 
 @app.get("/api/admin/overview")
+@app.get("/api/admin/riders")
 def admin_overview(db: Session = Depends(get_db), _: None = Depends(verify_admin)):
     cfg = get_or_create_config(db)
     riders = db.query(RiderUser).order_by(RiderUser.id.desc()).all()
@@ -547,11 +549,13 @@ async def admin_system_health(db: Session = Depends(get_db), _: None = Depends(v
     t0 = time.perf_counter()
     try:
         db.execute(AppConfig.__table__.select().limit(1))
+        dialect = engine.dialect.name
+        db_label = "DATABASE_URL (Railway PostgreSQL)" if "postgres" in dialect else "DATABASE_URL (SQLite Fallback)"
         checks.append({
-            "key": "DATABASE_URL (Railway PostgreSQL)",
-            "status": "working",
+            "key": db_label,
+            "status": "working" if "postgres" in dialect else "warning",
             "latency_ms": int((time.perf_counter() - t0) * 1000),
-            "detail": "Connected & schema healthy"
+            "detail": "Connected & schema healthy" if "postgres" in dialect else "Using local SQLite (attach PostgreSQL DATABASE_URL for persistence)"
         })
     except Exception as e:
         checks.append({"key": "DATABASE_URL", "status": "error", "latency_ms": 0, "detail": str(e)})
@@ -588,6 +592,7 @@ async def admin_system_health(db: Session = Depends(get_db), _: None = Depends(v
 
 
 @app.post("/api/admin/config")
+@app.post("/api/admin/settings")
 def update_admin_config(payload: AdminConfigUpdate, db: Session = Depends(get_db), _: None = Depends(verify_admin)):
     cfg = get_or_create_config(db)
     for field, val in payload.model_dump(exclude_none=True).items():
@@ -597,6 +602,7 @@ def update_admin_config(payload: AdminConfigUpdate, db: Session = Depends(get_db
 
 
 @app.post("/api/admin/rider-action")
+@app.post("/api/admin/subscription")
 def admin_rider_action(payload: RiderActionReq, db: Session = Depends(get_db), _: None = Depends(verify_admin)):
     user = db.query(RiderUser).filter(RiderUser.id == payload.rider_id).first()
     if not user:
