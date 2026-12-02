@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -60,7 +61,13 @@ class OrderKeepAliveService : Service() {
             .setOngoing(true)
             .setContentIntent(pending)
             .build()
-        startForeground(101, notif)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(101, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(101, notif)
+            }
+        } catch (_: Exception) {}
     }
 
     private fun acquirePartialWakeLock() {

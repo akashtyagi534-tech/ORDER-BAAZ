@@ -95,10 +95,11 @@ class AppUpdater {
         return;
       }
 
-      final targetAsset = appMode == 'admin' ? 'OrderBaaz-Admin-arm64.apk' : 'OrderBaaz-Client-arm64.apk';
+      final targetAsset = appMode == 'admin' ? 'OrderBaaz-Admin-Universal.apk' : 'OrderBaaz-Client-Universal.apk';
+      final fallbackAsset = appMode == 'admin' ? 'OrderBaaz-Admin-arm64.apk' : 'OrderBaaz-Client-arm64.apk';
       final assets = (data['assets'] as List<dynamic>?) ?? [];
       final asset = assets.cast<Map<String, dynamic>>().firstWhere(
-        (a) => (a['name'] ?? '').toString() == targetAsset,
+        (a) => (a['name'] ?? '').toString() == targetAsset || (a['name'] ?? '').toString() == fallbackAsset,
         orElse: () => <String, dynamic>{},
       );
       final downloadUrl = (asset['browser_download_url'] ?? '').toString();

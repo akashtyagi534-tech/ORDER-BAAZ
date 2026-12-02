@@ -39,13 +39,17 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "startKeepAlive" -> {
-                    val intent = Intent(this, OrderKeepAliveService::class.java)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        startForegroundService(intent)
-                    } else {
-                        startService(intent)
+                    try {
+                        val intent = Intent(this, OrderKeepAliveService::class.java)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            startForegroundService(intent)
+                        } else {
+                            startService(intent)
+                        }
+                        result.success(true)
+                    } catch (_: Exception) {
+                        result.success(false)
                     }
-                    result.success(true)
                 }
                 "stopKeepAlive" -> {
                     stopService(Intent(this, OrderKeepAliveService::class.java))

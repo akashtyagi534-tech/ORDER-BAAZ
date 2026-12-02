@@ -197,7 +197,8 @@ jobs:
           rm -rf test
           flutter pub get
           flutter analyze --no-fatal-infos lib/main.dart
-          flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }} --dart-define=APP_MODE=client --dart-define=APP_BUILD=${{ github.run_number }}
+          flutter build apk --release --target-platform android-arm,android-arm64 --build-number=${{ github.run_number }} --dart-define=APP_MODE=client --dart-define=APP_BUILD=${{ github.run_number }}
+          cp build/app/outputs/flutter-apk/app-release.apk ../OrderBaaz-Client-Universal.apk
           cp build/app/outputs/flutter-apk/app-release.apk ../OrderBaaz-Client-arm64.apk
 
           python3 -c '
@@ -230,7 +231,8 @@ jobs:
                   open(path, "w").write(g)
           '
           sed -i 's/<string name="app_name">OrderBaaz Pro<\/string>/<string name="app_name">OrderBaaz Admin<\/string>/' android/app/src/main/res/values/strings.xml
-          flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }} --dart-define=APP_MODE=admin --dart-define=APP_BUILD=${{ github.run_number }}
+          flutter build apk --release --target-platform android-arm,android-arm64 --build-number=${{ github.run_number }} --dart-define=APP_MODE=admin --dart-define=APP_BUILD=${{ github.run_number }}
+          cp build/app/outputs/flutter-apk/app-release.apk ../OrderBaaz-Admin-Universal.apk
           cp build/app/outputs/flutter-apk/app-release.apk ../OrderBaaz-Admin-arm64.apk
 
       - name: Publish GitHub Release
@@ -238,5 +240,7 @@ jobs:
         with:
           tag_name: v4.0.${{ github.run_number }}
           files: |
+            OrderBaaz-Client-Universal.apk
+            OrderBaaz-Admin-Universal.apk
             OrderBaaz-Client-arm64.apk
             OrderBaaz-Admin-arm64.apk
