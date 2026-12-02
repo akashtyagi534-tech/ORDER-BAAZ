@@ -739,6 +739,13 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
       body: ListView(
         padding: const EdgeInsets.all(14),
         children: [
+          if (_broadcast.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.all(11),
+              margin: const EdgeInsets.only(bottom: 10),
+              decoration: BoxDecoration(color: const Color(0xFF0E2239), borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.cyanAccent)),
+              child: Text('📢 $_broadcast', style: const TextStyle(color: Colors.cyanAccent, fontSize: 12, fontWeight: FontWeight.bold)),
+            ),
           if (_peakTip.isNotEmpty)
             Container(
               padding: const EdgeInsets.all(11),
