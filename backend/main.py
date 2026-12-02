@@ -252,6 +252,11 @@ def public_config(db: Session = Depends(get_db)):
     }
 
 
+def verify_admin(x_admin_secret: str = Header(default="")):
+    if x_admin_secret != ADMIN_SECRET:
+        raise HTTPException(status_code=401, detail="Invalid Admin Secret")
+
+
 @app.get("/api/plans")
 def get_public_plans(db: Session = Depends(get_db)):
     cfg = get_or_create_config(db)
@@ -520,11 +525,6 @@ async def nearby_stores(lat: float, lng: float, platform: str = "all", db: Sessi
             })
 
     return {"stores": stores, "peak_tip": peak_tip}
-
-
-def verify_admin(x_admin_secret: str = Header(default="")):
-    if x_admin_secret != ADMIN_SECRET:
-        raise HTTPException(status_code=401, detail="Invalid Admin Secret")
 
 
 @app.get("/api/admin/overview")
