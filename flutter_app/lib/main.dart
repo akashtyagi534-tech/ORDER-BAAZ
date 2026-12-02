@@ -1551,7 +1551,7 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
                             setState(() {
                               _riderId = null;
                               _phone = null;
-                              _deviceLocked = false;
+                              _deviceMismatch = false;
                               _subActive = false;
                             });
                           },
