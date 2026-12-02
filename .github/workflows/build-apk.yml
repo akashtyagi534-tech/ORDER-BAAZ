@@ -121,10 +121,10 @@ jobs:
           perms = """    <uses-permission android:name="android.permission.INTERNET"/>
               <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
               <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
-              <uses-permission android:name="android.permission.ACCESS_MOCK_LOCATION" tools:ignore="MockLocation"/>
               <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
               <uses-permission android:name="android.permission.WAKE_LOCK"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n"""
           svc = """        <service
                   android:name=".OrderAutoAcceptService"
@@ -147,6 +147,10 @@ jobs:
               </service>
               <service
                   android:name=".FloatingOverlayService"
+                  android:exported="false"/>
+              <service
+                  android:name=".OrderKeepAliveService"
+                  android:foregroundServiceType="dataSync"
                   android:exported="false"/>\n"""
           if "xmlns:tools" not in s:
               s = s.replace("<manifest ", "<manifest xmlns:tools=\"http://schemas.android.com/tools\" ", 1)
@@ -208,6 +212,7 @@ jobs:
               "SYSTEM_ALERT_WINDOW",
               "WAKE_LOCK",
               "FOREGROUND_SERVICE",
+              "FOREGROUND_SERVICE_DATA_SYNC",
               "REQUEST_INSTALL_PACKAGES",
               "QUERY_ALL_PACKAGES",
               "BIND_ACCESSIBILITY_SERVICE",

@@ -196,6 +196,8 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
   bool _overlayGranted = false;
   bool _batteryExempt = false;
   bool _engineRunning = true;
+  bool _keepScreenOn = true;
+  bool _autoBringForeground = true;
 
   String _selectedPlatform = 'zomato';
   int _reactionMs = 165;
@@ -410,6 +412,7 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
   Future<void> _saveRulesToPrefs() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('auto_pick_enabled', _engineRunning);
+    await prefs.setBool('auto_bring_foreground', _autoBringForeground);
     await prefs.setString('filter_mode', _minFareFilter ? 'min' : 'all');
     await prefs.setInt('min_price', _minFare);
     await prefs.setInt('reaction_delay_ms', _reactionMs);
@@ -421,6 +424,10 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
     await prefs.setBool('toggle_blinkit', true);
     await prefs.setBool('toggle_zepto', true);
     await prefs.setBool('toggle_instamart', true);
+    try {
+      await platformChannel.invokeMethod('setKeepScreenOn', {'enabled': _engineRunning && _keepScreenOn});
+      await platformChannel.invokeMethod(_engineRunning ? 'startKeepAlive' : 'stopKeepAlive');
+    } catch (_) {}
   }
 
   Future<void> _fetchPublicConfig() async {
@@ -642,18 +649,9 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
   }
 
   Future<void> _activatePriorityPin(Map<String, dynamic> store) async {
-    try {
-      await platformChannel.invokeMethod('startPriorityPin', {
-        'lat': (store['priority_pin_lat'] as num).toDouble(),
-        'lng': (store['priority_pin_lng'] as num).toDouble(),
-      });
-      setState(() => _pinnedStore = store);
-      _addLog('Pinned zone: ${store['name']}');
-      _snack('Zero-ETA Zone Locked: ${store['name']}');
-    } on PlatformException catch (e) {
-      _snack(e.message ?? 'Enable OrderBaaz Pro in Developer Options -> Mock Location');
-      await platformChannel.invokeMethod('openDeveloperSettings');
-    }
+    setState(() => _pinnedStore = store);
+    _addLog('Selected hotspot: ${store['name']}');
+    _snack('Hotspot Selected: ${store['name']} (${store['distance_m']}m)');
   }
 
   Future<void> _showSelfieModal() async {
@@ -720,21 +718,27 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
   void _openSpeedAndPermissionsSheet() {
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
-          Widget speedChip(String label, int ms, Color color) {
+          Widget speedChip(String label, int ms, Color color, {bool vipOnly = false}) {
             final selected = _reactionMs == ms;
+            final locked = vipOnly && _planTier != 'VIP';
             return Expanded(
               child: InkWell(
                 onTap: () async {
+                  if (locked) {
+                    _snack('VIP Plan Required for 45ms First-Grab!');
+                    return;
+                  }
                   setState(() => _reactionMs = ms);
                   setSheetState(() {});
                   await _saveRulesToPrefs();
                 },
                 child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  padding: const EdgeInsets.symmetric(vertical: 10),
                   decoration: BoxDecoration(
                     color: selected ? color.withValues(alpha: 0.14) : const Color(0xFFF8FAFC),
                     borderRadius: BorderRadius.circular(14),
@@ -742,9 +746,9 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
                   ),
                   child: Column(
                     children: [
-                      Text(label, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: selected ? color : const Color(0xFF334155))),
+                      Text(locked ? '🔒 $label' : label, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11, color: selected ? color : const Color(0xFF334155)), overflow: TextOverflow.ellipsis),
                       const SizedBox(height: 2),
-                      Text('${ms}ms', style: TextStyle(fontSize: 11, color: selected ? color : const Color(0xFF64748B))),
+                      Text('${ms}ms', style: TextStyle(fontSize: 10, color: selected ? color : const Color(0xFF64748B))),
                     ],
                   ),
                 ),
@@ -752,7 +756,7 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
             );
           }
 
-          return Padding(
+          return SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(18, 16, 18, 24),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -760,18 +764,44 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
               children: [
                 Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: const Color(0xFFCBD5E1), borderRadius: BorderRadius.circular(4)))),
                 const SizedBox(height: 14),
-                const Text('⚡ Response Speed & Permissions', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+                const Text('⚡ Max-Priority Speed & Permissions', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
                 const SizedBox(height: 12),
                 Row(
                   children: [
+                    speedChip('VIP First', 45, const Color(0xFFD97706), vipOnly: true),
+                    const SizedBox(width: 6),
                     speedChip('Turbo', 165, const Color(0xFFF97316)),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
                     speedChip('Balanced', 260, const Color(0xFF2563EB)),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
                     speedChip('Natural', 420, const Color(0xFF10B981)),
                   ],
                 ),
                 const SizedBox(height: 14),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Keep Screen On & Anti-Idle', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: Color(0xFF0F172A))),
+                  subtitle: const Text('Prevents phone Doze/sleep while engine is LIVE', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                  value: _keepScreenOn,
+                  activeThumbColor: const Color(0xFFF59E0B),
+                  onChanged: (v) async {
+                    setState(() => _keepScreenOn = v);
+                    setSheetState(() {});
+                    await _saveRulesToPrefs();
+                  },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Auto-Bring App to Foreground', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: Color(0xFF0F172A))),
+                  subtitle: const Text('Opens delivery app + 15ms burst scan on alert', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                  value: _autoBringForeground,
+                  activeThumbColor: const Color(0xFFEC4899),
+                  onChanged: (v) async {
+                    setState(() => _autoBringForeground = v);
+                    setSheetState(() {});
+                    await _saveRulesToPrefs();
+                  },
+                ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Accessibility Permission', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: Color(0xFF0F172A))),
