@@ -21,11 +21,36 @@ jobs:
         with:
           channel: 'stable'
 
+      - name: Cache Release Keystore
+        uses: actions/cache@v4
+        with:
+          path: flutter_app/.keystore
+          key: orderbaaz-release-keystore-v1
+
       - name: Initialize Android Project & Build OrderBaaz Turbo APKs
         working-directory: flutter_app
+        env:
+          KEYSTORE_B64: ${{ secrets.ORDERBAAZ_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.ORDERBAAZ_KEYSTORE_PASS || 'OrderBaaz@2026' }}
+          KEY_ALIAS: ${{ secrets.ORDERBAAZ_KEY_ALIAS || 'orderbaaz' }}
         run: |
           flutter create --org com.orderbaaz --project-name orderbaaz_pro --platforms=android .
-          mkdir -p android/app/src/main/res/values
+          mkdir -p .keystore android/app/src/main/res/values
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > .keystore/orderbaaz-release.jks
+          elif [ ! -f .keystore/orderbaaz-release.jks ]; then
+            keytool -genkeypair -v \
+              -keystore .keystore/orderbaaz-release.jks \
+              -storetype PKCS12 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -alias "$KEY_ALIAS" \
+              -storepass "$KEYSTORE_PASS" \
+              -keypass "$KEYSTORE_PASS" \
+              -dname "CN=OrderBaaz Pro, OU=Mobile, O=OrderBaaz, L=Jabalpur, ST=MP, C=IN"
+          fi
+          cp .keystore/orderbaaz-release.jks android/app/orderbaaz-release.jks
           cat << 'XML' > android/app/src/main/res/values/strings.xml
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
@@ -34,6 +59,7 @@ jobs:
           </resources>
           XML
           python3 -c '
+          import os, re
           p = "android/app/src/main/AndroidManifest.xml"
           s = open(p).read()
           perms = """    <uses-permission android:name="android.permission.INTERNET"/>
@@ -78,13 +104,48 @@ jobs:
                   android:exported="false"/>\n"""
           if "xmlns:tools" not in s:
               s = s.replace("<manifest ", "<manifest xmlns:tools=\"http://schemas.android.com/tools\" ", 1)
+          s = re.sub(r"android:label=\"[^\"]*\"", "android:label=\"OrderBaaz Pro\"", s, count=1)
           s = s.replace("<application", perms + "    <application", 1)
           s = s.replace("</application>", svc + "    </application>", 1)
           open(p, "w").write(s)
+
+          kts_path = "android/app/build.gradle.kts"
+          groovy_path = "android/app/build.gradle"
+          if os.path.exists(kts_path):
+              g = open(kts_path).read()
+              signing_block = """    signingConfigs {
+                  create("release") {
+                      storeFile = file("orderbaaz-release.jks")
+                      storePassword = System.getenv("KEYSTORE_PASS") ?: "OrderBaaz@2026"
+                      keyAlias = System.getenv("KEY_ALIAS") ?: "orderbaaz"
+                      keyPassword = System.getenv("KEYSTORE_PASS") ?: "OrderBaaz@2026"
+                  }
+              }
+              buildTypes {"""
+              g = g.replace("    buildTypes {", signing_block, 1)
+              g = g.replace("signingConfigs.getByName(\"debug\")", "signingConfigs.getByName(\"release\")")
+              open(kts_path, "w").write(g)
+          elif os.path.exists(groovy_path):
+              g = open(groovy_path).read()
+              signing_block = """    signingConfigs {
+                  release {
+                      storeFile file("orderbaaz-release.jks")
+                      storePassword System.getenv("KEYSTORE_PASS") ?: "OrderBaaz@2026"
+                      keyAlias System.getenv("KEY_ALIAS") ?: "orderbaaz"
+                      keyPassword System.getenv("KEYSTORE_PASS") ?: "OrderBaaz@2026"
+                  }
+              }
+              buildTypes {"""
+              g = g.replace("    buildTypes {", signing_block, 1)
+              g = g.replace("signingConfigs.debug", "signingConfigs.release")
+              open(groovy_path, "w").write(g)
           '
           flutter pub get
           flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }} --dart-define=APP_MODE=client --dart-define=APP_BUILD=${{ github.run_number }}
           cp build/app/outputs/flutter-apk/app-release.apk ../OrderBaaz-Client-arm64.apk
+
+          sed -i 's/android:label="OrderBaaz Pro"/android:label="OrderBaaz Admin"/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/<string name="app_name">OrderBaaz Pro<\/string>/<string name="app_name">OrderBaaz Admin<\/string>/' android/app/src/main/res/values/strings.xml
           flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }} --dart-define=APP_MODE=admin --dart-define=APP_BUILD=${{ github.run_number }}
           cp build/app/outputs/flutter-apk/app-release.apk ../OrderBaaz-Admin-arm64.apk
 
