@@ -35,6 +35,7 @@ class AppConfig(Base):
     id = Column(Integer, primary_key=True, index=True)
     google_maps_api_key = Column(String(255), default="")
     upi_id = Column(String(120), default="orderbaaz@upi")
+    upi_name = Column(String(120), default="OrderBaaz Pro")
     upi_qr_url = Column(Text, default="")
     support_whatsapp = Column(String(30), default="919999999999")
     plans_json = Column(Text, default='[{"id":"plan_7","name":"Starter 7 Days","days":7,"price":149,"tier":"Normal","visible":true,"badge":"Starter"},{"id":"plan_15","name":"Pro 15 Days","days":15,"price":299,"tier":"Normal","visible":true,"badge":"Popular"},{"id":"plan_30","name":"VIP 30 Days","days":30,"price":499,"tier":"VIP","visible":true,"badge":"VIP Turbo"}]')
@@ -101,6 +102,7 @@ def run_safe_migrations():
         "ALTER TABLE app_config ADD COLUMN latest_app_version VARCHAR(40) DEFAULT '4.0.8'",
         "ALTER TABLE app_config ADD COLUMN force_update BOOLEAN DEFAULT FALSE",
         "ALTER TABLE app_config ADD COLUMN require_selfie BOOLEAN DEFAULT FALSE",
+        "ALTER TABLE app_config ADD COLUMN upi_name VARCHAR(120) DEFAULT 'OrderBaaz Pro'",
     ]
     with engine.begin() as conn:
         for stmt in statements:
@@ -158,7 +160,9 @@ class AuthReq(BaseModel):
 
 
 class PaymentSubmitReq(BaseModel):
-    phone: str
+    rider_id: Optional[int] = None
+    phone: Optional[str] = ""
+    mobile: Optional[str] = ""
     plan_id: str
     utr_number: str
 
@@ -179,6 +183,7 @@ class AdminLoginReq(BaseModel):
 class AdminConfigUpdate(BaseModel):
     google_maps_api_key: Optional[str] = None
     upi_id: Optional[str] = None
+    upi_name: Optional[str] = None
     upi_qr_url: Optional[str] = None
     support_whatsapp: Optional[str] = None
     plans_json: Optional[str] = None
@@ -189,6 +194,22 @@ class AdminConfigUpdate(BaseModel):
     force_update: Optional[bool] = None
     require_selfie: Optional[bool] = None
     broadcast_message: Optional[str] = None
+
+
+class PaymentConfigReq(BaseModel):
+    upi_id: str
+    upi_name: Optional[str] = "OrderBaaz Pro"
+    upi_qr_url: Optional[str] = ""
+
+
+class AdminAddRiderReq(BaseModel):
+    name: str
+    mobile: Optional[str] = ""
+    phone: Optional[str] = ""
+    password: Optional[str] = "1234"
+    days: int = 30
+    plan_tier: Optional[str] = "Normal"
+    city: Optional[str] = "Jabalpur"
 
 
 class GenerateKeyReq(BaseModel):
@@ -258,6 +279,7 @@ def public_config(db: Session = Depends(get_db)):
         "force_update": cfg.force_update,
         "require_selfie": cfg.require_selfie,
         "upi_id": cfg.upi_id,
+        "upi_name": cfg.upi_name or "OrderBaaz Pro",
         "upi_qr_url": cfg.upi_qr_url,
         "support_whatsapp": cfg.support_whatsapp,
         "plans": plans,
@@ -279,7 +301,13 @@ def get_public_plans(db: Session = Depends(get_db)):
     except Exception:
         plans = []
     visible_plans = [p for p in plans if p.get("visible", True)]
-    return {"plans": visible_plans, "upi_id": cfg.upi_id, "support_whatsapp": cfg.support_whatsapp}
+    return {
+        "plans": visible_plans,
+        "upi_id": cfg.upi_id,
+        "upi_name": cfg.upi_name or "OrderBaaz Pro",
+        "upi_qr_url": cfg.upi_qr_url,
+        "support_whatsapp": cfg.support_whatsapp,
+    }
 
 
 @app.post("/api/admin/plans")
@@ -430,12 +458,13 @@ def rider_status_post(payload: RiderStatusReq, db: Session = Depends(get_db)):
     return _build_rider_status_response(cfg, user, (payload.device_id or "").strip())
 
 
+@app.post("/api/payment/submit")
 @app.post("/api/rider/submit-payment")
 def submit_payment(payload: PaymentSubmitReq, db: Session = Depends(get_db)):
     cfg = get_or_create_config(db)
-    user = db.query(RiderUser).filter(RiderUser.phone == payload.phone.strip()).first()
+    user = _find_rider(db, payload.rider_id, payload.phone or payload.mobile or "")
     if not user:
-        raise HTTPException(status_code=404, detail="Rider not found")
+        raise HTTPException(status_code=404, detail="Rider account not found")
     plans = json.loads(cfg.plans_json or "[]")
     selected = next((p for p in plans if p["id"] == payload.plan_id), None)
     if not selected:
@@ -452,7 +481,7 @@ def submit_payment(payload: PaymentSubmitReq, db: Session = Depends(get_db)):
     )
     db.add(pr)
     db.commit()
-    return {"status": "submitted"}
+    return {"status": "submitted", "payment_id": pr.id}
 
 
 @app.post("/api/radar/ping-order")
@@ -622,6 +651,7 @@ def admin_overview(db: Session = Depends(get_db), _: None = Depends(verify_admin
         "config": {
             "google_maps_api_key": cfg.google_maps_api_key,
             "upi_id": cfg.upi_id,
+            "upi_name": cfg.upi_name or "OrderBaaz Pro",
             "upi_qr_url": cfg.upi_qr_url,
             "support_whatsapp": cfg.support_whatsapp,
             "plans_json": cfg.plans_json,
@@ -834,6 +864,66 @@ def redeem_activation_key(payload: RedeemKeyReq, db: Session = Depends(get_db)):
     }
 
 
+@app.post("/api/admin/payment-config")
+def update_payment_config(payload: PaymentConfigReq, db: Session = Depends(get_db), _: None = Depends(verify_admin)):
+    cfg = get_or_create_config(db)
+    cfg.upi_id = payload.upi_id.strip()
+    if payload.upi_name is not None:
+        cfg.upi_name = payload.upi_name.strip() or "OrderBaaz Pro"
+    if payload.upi_qr_url is not None:
+        cfg.upi_qr_url = payload.upi_qr_url.strip()
+    db.commit()
+    return {
+        "status": "saved",
+        "upi_id": cfg.upi_id,
+        "upi_name": cfg.upi_name,
+        "upi_qr_url": cfg.upi_qr_url,
+    }
+
+
+@app.post("/api/admin/add-rider")
+def admin_add_or_activate_rider(payload: AdminAddRiderReq, db: Session = Depends(get_db), _: None = Depends(verify_admin)):
+    phone = _normalize_phone(payload.mobile or payload.phone or "")
+    if len(phone) < 10:
+        raise HTTPException(status_code=400, detail="Valid 10-digit mobile number required")
+    name = (payload.name or "Rider").strip() or "Rider"
+    days = max(1, int(payload.days or 30))
+    tier = "VIP" if (payload.plan_tier or "").strip().upper() == "VIP" else "Normal"
+    now = datetime.utcnow()
+    user = db.query(RiderUser).filter(RiderUser.phone == phone).first()
+    if user:
+        if name and name != "Rider":
+            user.name = name
+        user.is_blocked = False
+        user.plan_tier = tier
+        base = user.sub_expires_at if (user.sub_expires_at and user.sub_expires_at > now) else now
+        user.sub_expires_at = base + timedelta(days=days)
+    else:
+        user = RiderUser(
+            name=name,
+            phone=phone,
+            password=(payload.password or "1234").strip() or "1234",
+            city=(payload.city or "Jabalpur").strip() or "Jabalpur",
+            plan_tier=tier,
+            is_blocked=False,
+            sub_expires_at=now + timedelta(days=days),
+        )
+        db.add(user)
+    db.commit()
+    db.refresh(user)
+    rem_sec = max(0, int((user.sub_expires_at - now).total_seconds())) if user.sub_expires_at else 0
+    return {
+        "status": "activated",
+        "rider_id": user.id,
+        "name": user.name,
+        "phone": user.phone,
+        "plan_tier": user.plan_tier,
+        "days_left": max(1, (rem_sec + 86399) // 86400) if rem_sec > 0 else 0,
+        "subscription_expires_at": user.sub_expires_at.strftime("%Y-%m-%dT%H:%M:%SZ") if user.sub_expires_at else None,
+        "remaining_seconds": rem_sec,
+    }
+
+
 @app.post("/api/admin/approve-payment/{payment_id}")
 def approve_payment(payment_id: int, db: Session = Depends(get_db), _: None = Depends(verify_admin)):
     pr = db.query(PaymentRequest).filter(PaymentRequest.id == payment_id).first()
@@ -846,8 +936,20 @@ def approve_payment(payment_id: int, db: Session = Depends(get_db), _: None = De
         base = user.sub_expires_at if (user.sub_expires_at and user.sub_expires_at > now) else now
         user.sub_expires_at = base + timedelta(days=pr.days)
         user.is_blocked = False
+        if "vip" in (pr.plan_name or "").lower():
+            user.plan_tier = "VIP"
     db.commit()
     return {"status": "approved"}
+
+
+@app.post("/api/admin/reject-payment/{payment_id}")
+def reject_payment(payment_id: int, db: Session = Depends(get_db), _: None = Depends(verify_admin)):
+    pr = db.query(PaymentRequest).filter(PaymentRequest.id == payment_id).first()
+    if not pr:
+        raise HTTPException(status_code=404, detail="Payment request not found")
+    pr.status = "rejected"
+    db.commit()
+    return {"status": "rejected"}
 
 
 @app.get("/", response_class=HTMLResponse)

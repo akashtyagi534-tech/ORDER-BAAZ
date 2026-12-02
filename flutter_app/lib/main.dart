@@ -190,6 +190,8 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
   String _broadcast = '';
   String _peakTip = '';
   String _upiId = 'orderbaaz@upi';
+  String _upiName = 'OrderBaaz Pro';
+  String _upiQrUrl = '';
   List<dynamic> _plans = [];
 
   bool _accessibilityGranted = false;
@@ -444,6 +446,8 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
           _maintenanceB64 = d['maintenance_image_b64'] ?? '';
           _requireSelfie = d['require_selfie'] ?? false;
           _upiId = d['upi_id'] ?? 'orderbaaz@upi';
+          _upiName = d['upi_name'] ?? 'OrderBaaz Pro';
+          _upiQrUrl = d['upi_qr_url'] ?? '';
           _plans = (d['plans'] as List<dynamic>? ?? []).where((p) => p['visible'] != false).toList();
           _broadcast = d['broadcast_message'] ?? '';
           if (_plans.isNotEmpty) _selectedPlanId = _plans.first['id'];
@@ -455,6 +459,8 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
         setState(() {
           _plans = pd['plans'] ?? _plans;
           _upiId = pd['upi_id'] ?? _upiId;
+          _upiName = pd['upi_name'] ?? _upiName;
+          _upiQrUrl = pd['upi_qr_url'] ?? _upiQrUrl;
           if (_plans.isNotEmpty) _selectedPlanId = _plans.first['id'];
         });
       }
@@ -673,23 +679,261 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
   }
 
   Future<void> _submitUtr() async {
-    if (_utrCtrl.text.trim().length < 6) {
+    final utr = _utrCtrl.text.trim();
+    if (utr.length < 6) {
       _snack('Enter valid 12-digit UPI UTR number');
       return;
     }
     try {
-      final res = await http.post(
-        Uri.parse('$baseUrl/api/rider/submit-payment'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'phone': _phone, 'plan_id': _selectedPlanId, 'utr_number': _utrCtrl.text.trim()}),
-      );
+      final res = await http
+          .post(
+            Uri.parse('$baseUrl/api/payment/submit'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'rider_id': _riderId,
+              'mobile': _phone ?? '',
+              'phone': _phone ?? '',
+              'plan_id': _selectedPlanId,
+              'utr_number': utr,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
       if (res.statusCode == 200) {
         _utrCtrl.clear();
-        _snack('UTR sent! Admin will unlock your ID shortly.');
+        _snack('Payment proof sent! Admin will approve & unlock your ID shortly.');
+      } else {
+        String err = 'Failed (${res.statusCode})';
+        try {
+          err = (jsonDecode(res.body)['detail'] ?? err).toString();
+        } catch (_) {}
+        _snack(err);
       }
     } catch (e) {
       _snack('Failed to submit UTR: $e');
     }
+  }
+
+  Map<String, dynamic> _selectedPlanObj() {
+    if (_plans.isEmpty) {
+      return {'id': _selectedPlanId, 'name': 'VIP 30 Days', 'days': 30, 'price': 499};
+    }
+    return Map<String, dynamic>.from(
+      _plans.firstWhere(
+        (p) => p['id'] == _selectedPlanId,
+        orElse: () => _plans.first,
+      ) as Map,
+    );
+  }
+
+  Widget _buildUpiCheckoutCard({VoidCallback? onAfterSubmit}) {
+    final plan = _selectedPlanObj();
+    final price = plan['price'] ?? 499;
+    final planName = (plan['name'] ?? 'Subscription').toString();
+    final upiUri =
+        'upi://pay?pa=${Uri.encodeComponent(_upiId)}&pn=${Uri.encodeComponent(_upiName)}&am=$price&cu=INR&tn=${Uri.encodeComponent('OrderBaaz $planName')}';
+    final qrImgUrl = _upiQrUrl.trim().isNotEmpty
+        ? _upiQrUrl.trim()
+        : 'https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${Uri.encodeComponent(upiUri)}';
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('Scan & Pay via UPI QR', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Color(0xFF0F172A))),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(8)),
+                child: Text('₹$price', style: const TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF2563EB), fontSize: 13)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Center(
+            child: Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFCBD5E1)),
+              ),
+              child: Image.network(
+                qrImgUrl,
+                width: 170,
+                height: 170,
+                fit: BoxFit.contain,
+                errorBuilder: (_, __, ___) => const SizedBox(
+                  width: 170,
+                  height: 120,
+                  child: Center(
+                    child: Text('QR Preview Offline — Use Pay via UPI App or Copy UPI ID below', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFE2E8F0))),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(_upiName, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF64748B))),
+                      Text(_upiId, style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF2563EB), fontSize: 14)),
+                    ],
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: _upiId));
+                    _snack('Copied UPI ID: $_upiId');
+                  },
+                  icon: const Icon(Icons.copy, size: 16),
+                  label: const Text('Copy'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF10B981),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              onPressed: () async {
+                final ok = await launchUrl(Uri.parse(upiUri), mode: LaunchMode.externalApplication);
+                if (!ok) _snack('No UPI app found — please scan QR or copy UPI ID.');
+              },
+              icon: const Icon(Icons.account_balance_wallet, size: 18),
+              label: Text('Pay ₹$price via UPI App (GPay / PhonePe / Paytm)', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _utrCtrl,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: '12-Digit UTR / Transaction Ref No.',
+              hintText: 'e.g. 432198765432',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF2563EB),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              onPressed: () async {
+                await _submitUtr();
+                if (onAfterSubmit != null) onAfterSubmit();
+              },
+              child: const Text('SUBMIT PAYMENT PROOF', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showAccessibilityHelperSheet() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 26),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(color: const Color(0xFFFEF2F2), borderRadius: BorderRadius.circular(12)),
+                    child: const Icon(Icons.accessibility_new, color: Color(0xFFDC2626)),
+                  ),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      'Enable Accessibility (Android 13/14/15)',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: const Color(0xFFFFFBEB), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFFDE68A))),
+                child: const Text(
+                  'If Android shows "Controlled by restricted setting" / "प्रतिबंधित सेटिंग":\n'
+                  '1. Tap Step 1 below → Tap ⋮ (top-right) → "Allow restricted settings".\n'
+                  '2. Tap Step 2 below → Installed Apps → Turn ON "OrderBaaz Pro".\n'
+                  '3. Return to OrderBaaz Pro — it auto-unlocks to ACTIVE!\n\n'
+                  'हिंदी: अगर "Restricted setting" दिखे तो Step 1 दबाएं → ऊपर दाईं ओर ⋮ पर टैप करें → "Allow restricted settings" ऑन करें → फिर Step 2 से OrderBaaz Pro चालू करें।',
+                  style: TextStyle(fontSize: 12, height: 1.4, color: Color(0xFF78350F), fontWeight: FontWeight.w600),
+                ),
+              ),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFF97316),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  onPressed: () => platformChannel.invokeMethod('openAppInfoSettings'),
+                  icon: const Icon(Icons.info_outline, size: 18),
+                  label: const Text('Step 1: Open App Info (⋮ → Allow Restricted Settings)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF2563EB),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  onPressed: () => platformChannel.invokeMethod('openAccessibilitySettings'),
+                  icon: const Icon(Icons.accessibility, size: 18),
+                  label: const Text('Step 2: Enable Accessibility Service', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _loadNearbyStores({String platform = 'all'}) async {
@@ -878,7 +1122,9 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
                   subtitle: Text(_accessibilityGranted ? 'Active & Scanning' : 'Required for 1-Tap Auto-Accept', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
                   value: _accessibilityGranted,
                   activeThumbColor: const Color(0xFF10B981),
-                  onChanged: (_) => platformChannel.invokeMethod('openAccessibilitySettings'),
+                  onChanged: (_) => _accessibilityGranted
+                      ? platformChannel.invokeMethod('openAccessibilitySettings')
+                      : _showAccessibilityHelperSheet(),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -1292,27 +1538,7 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
               ),
             )),
             const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('UPI ID: $_upiId', style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF2563EB), fontSize: 15)),
-                  const SizedBox(height: 10),
-                  TextField(controller: _utrCtrl, decoration: const InputDecoration(labelText: '12-Digit UPI UTR / Ref No.', border: OutlineInputBorder(), isDense: true)),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
-                      onPressed: _submitUtr,
-                      child: const Text('SUBMIT UTR FOR ACTIVATION', style: TextStyle(fontWeight: FontWeight.bold)),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            _buildUpiCheckoutCard(),
           ],
         ),
       );
@@ -1791,7 +2017,9 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
                           padding: const EdgeInsets.symmetric(vertical: 10),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         ),
-                        onPressed: () => platformChannel.invokeMethod('openAccessibilitySettings'),
+                        onPressed: () => _accessibilityGranted
+                            ? platformChannel.invokeMethod('openAccessibilitySettings')
+                            : _showAccessibilityHelperSheet(),
                         child: Text(_accessibilityGranted ? 'Manage' : 'Activate', style: const TextStyle(fontWeight: FontWeight.w800)),
                       ),
                     ),
@@ -2134,29 +2362,10 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
                 );
               }),
               const SizedBox(height: 10),
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Pay to UPI: $_upiId', style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF2563EB))),
-                    const SizedBox(height: 8),
-                    TextField(controller: _utrCtrl, decoration: const InputDecoration(labelText: '12-Digit UPI UTR Number', border: OutlineInputBorder(), isDense: true)),
-                    const SizedBox(height: 10),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
-                        onPressed: () async {
-                          await _submitUtr();
-                          if (ctx.mounted) Navigator.of(ctx).pop();
-                        },
-                        child: const Text('SUBMIT UTR FOR ACTIVATION', style: TextStyle(fontWeight: FontWeight.bold)),
-                      ),
-                    ),
-                  ],
-                ),
+              _buildUpiCheckoutCard(
+                onAfterSubmit: () {
+                  if (ctx.mounted) Navigator.of(ctx).pop();
+                },
               ),
             ],
           ),
@@ -2379,6 +2588,13 @@ class _AdminShellState extends State<AdminShell> {
   final _searchCtrl = TextEditingController();
   final _gkeyCtrl = TextEditingController();
   final _upiCtrl = TextEditingController();
+  final _upiNameCtrl = TextEditingController(text: 'OrderBaaz Pro');
+  final _upiQrCtrl = TextEditingController();
+  final _addNameCtrl = TextEditingController();
+  final _addPhoneCtrl = TextEditingController();
+  final _addDaysCtrl = TextEditingController(text: '30');
+  String _addTier = 'Normal';
+  bool _addingRider = false;
   final _plansCtrl = TextEditingController();
   final _msgCtrl = TextEditingController();
   final _maintMsgCtrl = TextEditingController();
@@ -2421,6 +2637,8 @@ class _AdminShellState extends State<AdminShell> {
           _stats = Map<String, dynamic>.from(d['stats'] ?? _stats);
           _gkeyCtrl.text = cfg['google_maps_api_key'] ?? '';
           _upiCtrl.text = cfg['upi_id'] ?? '';
+          _upiNameCtrl.text = cfg['upi_name'] ?? 'OrderBaaz Pro';
+          _upiQrCtrl.text = cfg['upi_qr_url'] ?? '';
           _plansCtrl.text = cfg['plans_json'] ?? '';
           try {
             final parsed = jsonDecode(_plansCtrl.text.isEmpty ? '[]' : _plansCtrl.text) as List<dynamic>;
@@ -2485,6 +2703,8 @@ class _AdminShellState extends State<AdminShell> {
         body: jsonEncode({
           'google_maps_api_key': _gkeyCtrl.text.trim(),
           'upi_id': _upiCtrl.text.trim(),
+          'upi_name': _upiNameCtrl.text.trim(),
+          'upi_qr_url': _upiQrCtrl.text.trim(),
           'plans_json': _plansCtrl.text.trim(),
           'broadcast_message': _msgCtrl.text.trim(),
           'maintenance_mode': _maintenance,
@@ -2503,6 +2723,80 @@ class _AdminShellState extends State<AdminShell> {
       }
     } catch (e) {
       _snack('Save error: $e');
+    }
+  }
+
+  Future<void> _savePaymentConfig() async {
+    try {
+      final res = await http.post(
+        Uri.parse('$baseUrl/api/admin/payment-config'),
+        headers: _headers,
+        body: jsonEncode({
+          'upi_id': _upiCtrl.text.trim(),
+          'upi_name': _upiNameCtrl.text.trim().isEmpty ? 'OrderBaaz Pro' : _upiNameCtrl.text.trim(),
+          'upi_qr_url': _upiQrCtrl.text.trim(),
+        }),
+      );
+      if (res.statusCode == 200) {
+        _snack('UPI ID & QR Settings Saved Live!');
+        _loadAll();
+      } else {
+        _snack('Failed to save UPI config: HTTP ${res.statusCode}');
+      }
+    } catch (e) {
+      _snack('UPI save error: $e');
+    }
+  }
+
+  Future<void> _addOrActivateRider() async {
+    final name = _addNameCtrl.text.trim();
+    final phone = _addPhoneCtrl.text.trim().replaceAll(RegExp(r'\D'), '');
+    final days = int.tryParse(_addDaysCtrl.text.trim()) ?? 30;
+    if (phone.length < 10) {
+      _snack('Enter a valid 10-digit mobile number');
+      return;
+    }
+    setState(() => _addingRider = true);
+    try {
+      final res = await http.post(
+        Uri.parse('$baseUrl/api/admin/add-rider'),
+        headers: _headers,
+        body: jsonEncode({
+          'name': name.isEmpty ? 'Rider' : name,
+          'mobile': phone,
+          'phone': phone,
+          'days': days > 0 ? days : 30,
+          'plan_tier': _addTier,
+        }),
+      );
+      if (res.statusCode == 200) {
+        final d = jsonDecode(res.body);
+        _addNameCtrl.clear();
+        _addPhoneCtrl.clear();
+        _snack('Activated ${d['name']} (${d['phone']}) • ${d['days_left']}d ${d['plan_tier']}');
+        await _loadAll();
+      } else {
+        String err = 'HTTP ${res.statusCode}';
+        try {
+          err = (jsonDecode(res.body)['detail'] ?? err).toString();
+        } catch (_) {}
+        _snack('Failed: $err');
+      }
+    } catch (e) {
+      _snack('Add rider error: $e');
+    }
+    if (mounted) setState(() => _addingRider = false);
+  }
+
+  Future<void> _rejectPayment(int paymentId) async {
+    try {
+      final res = await http.post(Uri.parse('$baseUrl/api/admin/reject-payment/$paymentId'), headers: _headers);
+      if (res.statusCode == 200) {
+        _snack('Payment request rejected');
+        _loadAll();
+      }
+    } catch (e) {
+      _snack('Reject error: $e');
     }
   }
 
@@ -2809,6 +3103,91 @@ class _AdminShellState extends State<AdminShell> {
                         ],
                       ),
                       const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: const Color(0xFFBFDBFE), width: 1.4),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Row(
+                              children: [
+                                Icon(Icons.person_add_alt_1, color: Color(0xFF2563EB), size: 20),
+                                SizedBox(width: 8),
+                                Text('+ Add / Activate Rider Directly', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Color(0xFF0F172A))),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _addNameCtrl,
+                                    decoration: const InputDecoration(labelText: 'Rider Name', border: OutlineInputBorder(), isDense: true),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TextField(
+                                    controller: _addPhoneCtrl,
+                                    keyboardType: TextInputType.phone,
+                                    decoration: const InputDecoration(labelText: '10-Digit Mobile', border: OutlineInputBorder(), isDense: true),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                ActionChip(label: const Text('7D'), onPressed: () => setState(() => _addDaysCtrl.text = '7')),
+                                ActionChip(label: const Text('15D'), onPressed: () => setState(() => _addDaysCtrl.text = '15')),
+                                ActionChip(label: const Text('30D'), onPressed: () => setState(() => _addDaysCtrl.text = '30')),
+                                SizedBox(
+                                  width: 78,
+                                  child: TextField(
+                                    controller: _addDaysCtrl,
+                                    keyboardType: TextInputType.number,
+                                    decoration: const InputDecoration(labelText: 'Days', border: OutlineInputBorder(), isDense: true),
+                                  ),
+                                ),
+                                ChoiceChip(
+                                  label: const Text('Normal'),
+                                  selected: _addTier == 'Normal',
+                                  onSelected: (_) => setState(() => _addTier = 'Normal'),
+                                ),
+                                ChoiceChip(
+                                  label: const Text('VIP'),
+                                  selected: _addTier == 'VIP',
+                                  selectedColor: const Color(0xFFFDE68A),
+                                  onSelected: (_) => setState(() => _addTier = 'VIP'),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            SizedBox(
+                              width: double.infinity,
+                              child: ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF10B981),
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(vertical: 12),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                ),
+                                onPressed: _addingRider ? null : _addOrActivateRider,
+                                icon: const Icon(Icons.bolt, size: 18),
+                                label: Text(_addingRider ? 'Activating...' : 'Create & Activate Now', style: const TextStyle(fontWeight: FontWeight.w800)),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
                       TextField(
                         controller: _searchCtrl,
                         onChanged: (v) => setState(() => _searchQuery = v),
@@ -2958,6 +3337,39 @@ class _AdminShellState extends State<AdminShell> {
                     children: [
                       Container(
                         padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFBFDBFE), width: 1.4)),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Row(
+                              children: [
+                                Icon(Icons.qr_code_2, color: Color(0xFF2563EB), size: 20),
+                                SizedBox(width: 8),
+                                Text('Live UPI & QR Payment Settings', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Color(0xFF0F172A))),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            TextField(controller: _upiCtrl, decoration: const InputDecoration(labelText: 'UPI ID (e.g. yourname@upi)', border: OutlineInputBorder(), isDense: true)),
+                            const SizedBox(height: 8),
+                            TextField(controller: _upiNameCtrl, decoration: const InputDecoration(labelText: 'Merchant / Payee Name', border: OutlineInputBorder(), isDense: true)),
+                            const SizedBox(height: 8),
+                            TextField(controller: _upiQrCtrl, decoration: const InputDecoration(labelText: 'Custom QR Image URL (optional, auto-generated if blank)', border: OutlineInputBorder(), isDense: true)),
+                            const SizedBox(height: 10),
+                            SizedBox(
+                              width: double.infinity,
+                              child: ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 12)),
+                                onPressed: _savePaymentConfig,
+                                icon: const Icon(Icons.save, size: 18),
+                                label: const Text('Save UPI & QR Settings Live', style: TextStyle(fontWeight: FontWeight.bold)),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -3074,17 +3486,32 @@ class _AdminShellState extends State<AdminShell> {
                         color: Colors.white,
                         child: ListTile(
                           title: Text('${p['rider_name']} (${p['rider_phone']}) — ₹${p['amount']}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                          subtitle: Text('${p['plan_name']} | UTR: ${p['utr_number']} | ${p['status']}'),
+                          subtitle: Text('${p['plan_name']} (+${p['days']}D) | UTR: ${p['utr_number']} | ${p['status']}'),
                           trailing: p['status'] == 'pending'
-                              ? ElevatedButton(
-                                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white),
-                                  onPressed: () async {
-                                    await http.post(Uri.parse('$baseUrl/api/admin/approve-payment/${p['id']}'), headers: _headers);
-                                    _loadAll();
-                                  },
-                                  child: const Text('APPROVE'),
+                              ? Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    ElevatedButton(
+                                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 10)),
+                                      onPressed: () async {
+                                        await http.post(Uri.parse('$baseUrl/api/admin/approve-payment/${p['id']}'), headers: _headers);
+                                        _snack('Approved ${p['rider_name']} (+${p['days']}D)');
+                                        _loadAll();
+                                      },
+                                      child: Text('+${p['days']}D'),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    IconButton(
+                                      tooltip: 'Reject',
+                                      icon: const Icon(Icons.close, color: Color(0xFFEF4444)),
+                                      onPressed: () => _rejectPayment(p['id']),
+                                    ),
+                                  ],
                                 )
-                              : const Icon(Icons.verified, color: Color(0xFF10B981)),
+                              : Icon(
+                                  p['status'] == 'approved' ? Icons.verified : Icons.cancel,
+                                  color: p['status'] == 'approved' ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                                ),
                         ),
                       )),
                     ],
