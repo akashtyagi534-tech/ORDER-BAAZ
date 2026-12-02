@@ -10,6 +10,7 @@ import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.regex.Pattern
+import kotlin.random.Random
 
 object OrderRaceBus {
     @Volatile
@@ -166,6 +167,13 @@ class OrderAutoAcceptService : AccessibilityService() {
             if (ratePerKm < minPerKm) return false
         }
 
+        val goHomeEnabled = prefs.getBoolean("flutter.go_home_filter", false)
+        val homeArea = (prefs.getString("flutter.home_area", "") ?: "").trim().lowercase()
+        if (goHomeEnabled && homeArea.isNotEmpty() && homeArea != "home zone") {
+            val matchesHome = allTexts.any { it.lowercase().contains(homeArea) }
+            if (!matchesHome) return false
+        }
+
         val now = System.currentTimeMillis()
         if (now - lastClickTimestamp < 1200L) return false
         lastClickTimestamp = now
@@ -192,35 +200,53 @@ class OrderAutoAcceptService : AccessibilityService() {
             .putLong("flutter.today_orders", prevOrders + 1L)
             .apply()
 
+        fun jitterOffset(): Float {
+            val mag = Random.nextInt(6, 15).toFloat()
+            return if (Random.nextBoolean()) mag else -mag
+        }
+
         val performDispatch = Runnable {
-            var clickable: AccessibilityNodeInfo? = targetNode
-            while (clickable != null && !clickable.isClickable) {
-                clickable = clickable.parent
-            }
-            if (clickable != null && clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                return@Runnable
-            }
             val rect = Rect()
             targetNode.getBoundsInScreen(rect)
             if (!rect.isEmpty) {
                 val path = Path()
+                val durationMs: Long
                 if (rect.width() > 350) {
-                    path.moveTo((rect.left + 40).toFloat(), rect.centerY().toFloat())
-                    path.lineTo((rect.right - 40).toFloat(), rect.centerY().toFloat())
+                    val startX = (rect.left + 38f + jitterOffset()).coerceIn(rect.left + 8f, rect.right - 8f)
+                    val startY = (rect.centerY().toFloat() + jitterOffset()).coerceIn(rect.top + 6f, rect.bottom - 6f)
+                    val endX = (rect.right - 38f + jitterOffset()).coerceIn(rect.left + 8f, rect.right - 8f)
+                    val endY = (rect.centerY().toFloat() + jitterOffset()).coerceIn(rect.top + 6f, rect.bottom - 6f)
+                    val ctrlX = (startX + endX) / 2f + Random.nextInt(-18, 19)
+                    val arcY = (Random.nextInt(8, 19) * if (Random.nextBoolean()) 1 else -1).toFloat()
+                    val ctrlY = ((startY + endY) / 2f + arcY).coerceIn(rect.top.toFloat(), rect.bottom.toFloat())
+                    path.moveTo(startX, startY)
+                    path.quadTo(ctrlX, ctrlY, endX, endY)
+                    durationMs = Random.nextLong(75L, 116L)
                 } else {
-                    path.moveTo(rect.centerX().toFloat(), rect.centerY().toFloat())
+                    val tapX = (rect.centerX().toFloat() + jitterOffset()).coerceIn(rect.left + 6f, rect.right - 6f)
+                    val tapY = (rect.centerY().toFloat() + jitterOffset()).coerceIn(rect.top + 6f, rect.bottom - 6f)
+                    path.moveTo(tapX, tapY)
+                    durationMs = Random.nextLong(42L, 68L)
                 }
                 val gesture = GestureDescription.Builder()
-                    .addStroke(GestureDescription.StrokeDescription(path, 0L, 45L))
+                    .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs))
                     .build()
                 dispatchGesture(gesture, null, null)
+                return@Runnable
             }
+
+            var clickable: AccessibilityNodeInfo? = targetNode
+            while (clickable != null && !clickable.isClickable) {
+                clickable = clickable.parent
+            }
+            clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         }
 
+        val cadenceVariance = Random.nextLong(12L, 26L)
         if (reactionDelayMs <= 45L) {
-            performDispatch.run()
+            mainHandler.postDelayed(performDispatch, cadenceVariance)
         } else {
-            mainHandler.postDelayed(performDispatch, reactionDelayMs - 45L)
+            mainHandler.postDelayed(performDispatch, (reactionDelayMs - 45L) + cadenceVariance)
         }
         return true
     }

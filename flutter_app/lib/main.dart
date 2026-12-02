@@ -418,6 +418,7 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
     await prefs.setInt('reaction_delay_ms', _reactionMs);
     await prefs.setDouble('pickup_range_km', _pickupRangeKm);
     await prefs.setDouble('drop_range_km', _dropRangeKm);
+    await prefs.setBool('go_home_filter', _goHomeFilter);
     await prefs.setString('home_area', _homeArea);
     await prefs.setBool('toggle_zomato', true);
     await prefs.setBool('toggle_swiggy', true);
@@ -650,8 +651,12 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
 
   Future<void> _activatePriorityPin(Map<String, dynamic> store) async {
     setState(() => _pinnedStore = store);
-    _addLog('Selected hotspot: ${store['name']}');
-    _snack('Hotspot Selected: ${store['name']} (${store['distance_m']}m)');
+    _addLog('Navigating to hotspot: ${store['name']}');
+    _snack('Opening Maps to ${store['name']} (${store['distance_m']}m)');
+    final lat = (store['store_lat'] ?? store['priority_pin_lat'] ?? 23.1815);
+    final lng = (store['store_lng'] ?? store['priority_pin_lng'] ?? 79.9864);
+    final mapsUri = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=$lat,$lng&travelmode=two_wheeler');
+    await launchUrl(mapsUri, mode: LaunchMode.externalApplication);
   }
 
   Future<void> _showSelfieModal() async {
@@ -1767,7 +1772,10 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
                           child: Switch(
                             value: _goHomeFilter,
                             activeThumbColor: const Color(0xFF2563EB),
-                            onChanged: (v) => setState(() => _goHomeFilter = v),
+                            onChanged: (v) {
+                              setState(() => _goHomeFilter = v);
+                              _saveRulesToPrefs();
+                            },
                           ),
                         ),
                       ],
@@ -1957,7 +1965,7 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
               trailing: ElevatedButton(
                 style: ElevatedButton.styleFrom(backgroundColor: isPinned ? const Color(0xFFF97316) : const Color(0xFF2563EB), foregroundColor: Colors.white),
                 onPressed: () => _activatePriorityPin(s),
-                child: Text(isPinned ? 'PINNED' : 'PIN', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                child: Text(isPinned ? 'ROUTING' : 'NAVIGATE', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
               ),
             ),
           );

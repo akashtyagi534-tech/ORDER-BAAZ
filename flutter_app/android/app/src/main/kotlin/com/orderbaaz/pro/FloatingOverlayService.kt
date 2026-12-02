@@ -117,10 +117,22 @@ class FloatingOverlayService : Service() {
         } catch (_: Exception) {}
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        return START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         try {
-            if (capsuleView != null) windowManager?.removeView(capsuleView)
+            if (capsuleView != null) {
+                windowManager?.removeView(capsuleView)
+                capsuleView = null
+            }
         } catch (_: Exception) {}
     }
 }
