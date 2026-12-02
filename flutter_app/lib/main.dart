@@ -347,6 +347,8 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
       setState(() => _loading = false);
       if (_requireSelfie && !_selfieVerified && _phone != null && _subActive) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _showSelfieModal());
+      } else if (_phone != null && _subActive) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowWelcomeTour());
       }
     }
   }
@@ -547,6 +549,8 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
         await _loadNearbyStores();
         if (_requireSelfie && !_selfieVerified && _subActive) {
           WidgetsBinding.instance.addPostFrameCallback((_) => _showSelfieModal());
+        } else if (_subActive) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowWelcomeTour());
         }
       } else {
         String errMsg = 'HTTP ${res.statusCode}';
@@ -1264,6 +1268,229 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _maybeShowWelcomeTour() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool('seen_welcome_tour') == true || !mounted) return;
+    int slide = 0;
+    bool hi = _hindi;
+
+    await showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) {
+          final slides = [
+            {
+              'icon': Icons.bolt_rounded,
+              'color': const Color(0xFFF97316),
+              'titleEn': 'Welcome to OrderBaaz Pro',
+              'titleHi': 'OrderBaaz Pro में आपका स्वागत है',
+              'bodyEn': 'Smart auto-dispatch assistant for Zomato, Swiggy, Blinkit, Zepto & Instamart riders. Never miss high-value orders while riding.',
+              'bodyHi': 'ज़ोमैटो, स्विगी, ब्लिंकिट, ज़ेप्टो और इंस्टामार्ट राइडर्स के लिए स्मार्ट ऑटो-ऑर्डर असिस्टेंट। राइड के दौरान कभी अच्छा ऑर्डर मिस न करें।',
+            },
+            {
+              'icon': Icons.security_rounded,
+              'color': const Color(0xFF2563EB),
+              'titleEn': 'Grant 2 Key Permissions',
+              'titleHi': '2 ज़रूरी परमिशन चालू करें',
+              'bodyEn': '1. Enable Accessibility Service so OrderBaaz can read & accept order popups.\n2. Enable Floating HUD & Unrestricted Battery for 24×7 scanning.',
+              'bodyHi': '1. एक्सेसिबिलिटी सर्विस चालू करें ताकि ऐप ऑर्डर पॉपअप पढ़कर अपने-आप स्वीकार कर सके।\n2. 24×7 स्कैनिंग के लिए फ्लोटिंग HUD और बैटरी परमिशन दें।',
+            },
+            {
+              'icon': Icons.tune_rounded,
+              'color': const Color(0xFF10B981),
+              'titleEn': 'Set Filters & Go Live',
+              'titleHi': 'फ़िल्टर सेट करें और LIVE हों',
+              'bodyEn': 'Set your Minimum Fare (₹), Pickup Range (km), Drop Range (km), and Go-Home Route — then tap LIVE on Home!',
+              'bodyHi': 'अपना न्यूनतम किराया (₹), पिकअप रेंज (km), ड्रॉप रेंज (km) और घर वापसी रूट सेट करें — फिर होम पर LIVE दबाएं!',
+            },
+          ];
+          final cur = slides[slide];
+          final color = cur['color'] as Color;
+          return AlertDialog(
+            backgroundColor: Colors.white,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+            title: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('${slide + 1} / 3', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
+                InkWell(
+                  onTap: () => setDlg(() => hi = !hi),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(14)),
+                    child: Text(hi ? 'हिंदी' : 'EN', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+                  ),
+                ),
+              ],
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircleAvatar(radius: 34, backgroundColor: color.withValues(alpha: 0.14), child: Icon(cur['icon'] as IconData, color: color, size: 36)),
+                const SizedBox(height: 14),
+                Text((hi ? cur['titleHi'] : cur['titleEn']) as String, textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
+                const SizedBox(height: 10),
+                Text((hi ? cur['bodyHi'] : cur['bodyEn']) as String, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, color: Color(0xFF475569), height: 1.45)),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () async {
+                  await prefs.setBool('seen_welcome_tour', true);
+                  if (ctx.mounted) Navigator.of(ctx).pop();
+                },
+                child: Text(hi ? 'छोड़ें' : 'Skip', style: const TextStyle(color: Color(0xFF64748B))),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                onPressed: () async {
+                  if (slide < 2) {
+                    setDlg(() => slide++);
+                  } else {
+                    await prefs.setBool('seen_welcome_tour', true);
+                    if (ctx.mounted) Navigator.of(ctx).pop();
+                  }
+                },
+                child: Text(slide < 2 ? (hi ? 'आगे बढ़ें' : 'Next') : (hi ? 'शुरू करें' : 'Got It'), style: const TextStyle(fontWeight: FontWeight.bold)),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  void _openBilingualGuide() {
+    bool hi = _hindi;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFFF5F7FB),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          Widget guideCard({
+            required IconData icon,
+            required Color color,
+            required String titleEn,
+            required String titleHi,
+            required String bodyEn,
+            required String bodyHi,
+            bool initiallyExpanded = false,
+          }) {
+            return Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: color.withValues(alpha: 0.35), width: 1.3),
+              ),
+              child: ExpansionTile(
+                initiallyExpanded: initiallyExpanded,
+                leading: CircleAvatar(backgroundColor: color.withValues(alpha: 0.12), child: Icon(icon, color: color, size: 20)),
+                title: Text(hi ? titleHi : titleEn, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Color(0xFF0F172A))),
+                childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                children: [
+                  Text(hi ? bodyHi : bodyEn, style: const TextStyle(fontSize: 13, color: Color(0xFF334155), height: 1.5)),
+                ],
+              ),
+            );
+          }
+
+          return DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.85,
+            maxChildSize: 0.94,
+            builder: (_, scrollCtrl) => ListView(
+              controller: scrollCtrl,
+              padding: const EdgeInsets.all(18),
+              children: [
+                Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: const Color(0xFFCBD5E1), borderRadius: BorderRadius.circular(4)))),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        hi ? 'OrderBaaz Pro गाइड (मदद)' : 'OrderBaaz Pro App Guide',
+                        style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
+                      ),
+                    ),
+                    InkWell(
+                      onTap: () => setSheetState(() => hi = !hi),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(color: const Color(0xFF2563EB), borderRadius: BorderRadius.circular(20)),
+                        child: Text(hi ? 'Switch to English' : 'हिंदी में पढ़ें', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w800)),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                guideCard(
+                  icon: Icons.info_outline_rounded,
+                  color: const Color(0xFF2563EB),
+                  initiallyExpanded: true,
+                  titleEn: '1. What is OrderBaaz Pro?',
+                  titleHi: '1. OrderBaaz Pro क्या है?',
+                  bodyEn: 'OrderBaaz Pro is a smart auto-dispatch assistant for Zomato, Swiggy, Blinkit, Zepto, and Instamart riders. It automatically scans incoming orders based on your rules (minimum fare, pickup distance, drop range, and Go-Home route) and accepts high-value orders within milliseconds so you never miss good trips while riding.',
+                  bodyHi: 'OrderBaaz Pro ज़ोमैटो, स्विगी, ब्लिंकिट, ज़ेप्टो और इंस्टामार्ट राइडर्स के लिए एक स्मार्ट ऑटो-ऑर्डर असिस्टेंट है। यह आपके सेट किए गए नियमों (न्यूनतम किराया, पिकअप दूरी, ड्रॉप रेंज और घर जाने का रूट) के हिसाब से आने वाले ऑर्डर को मिलीसेकंड में स्कैन करके अपने-आप स्वीकार (Accept) कर लेता है।',
+                ),
+                guideCard(
+                  icon: Icons.checklist_rounded,
+                  color: const Color(0xFF10B981),
+                  titleEn: '2. 4-Step Quick Setup',
+                  titleHi: '2. शुरू करने के 4 आसान स्टेप्स',
+                  bodyEn:
+                      '• Step 1 — Accessibility Service: Tap Activate on Home → Installed Apps → Turn ON OrderBaaz Pro (required to read & accept order popups).\n'
+                      '• Step 2 — Floating HUD & Battery: Enable Floating Overlay so a mini ON/OFF button stays over Zomato/Swiggy, and allow Unrestricted Battery for 24×7 background scanning.\n'
+                      '• Step 3 — Select Apps & Filters: Choose your delivery apps (Zomato, Swiggy, Blinkit, Zepto, Instamart) and set Min Fare (₹), Pickup Range (km), and Drop Range (km).\n'
+                      '• Step 4 — Turn ON Turbo Engine: Tap the LIVE toggle on Home (or from the Floating HUD) and keep your delivery partner app online.',
+                  bodyHi:
+                      '• स्टेप 1 — एक्सेसिबिलिटी परमिशन: होम पर Activate दबाएं → Installed Apps → OrderBaaz Pro को ON करें (ऑर्डर पॉपअप पढ़ने और Accept करने के लिए ज़रूरी)।\n'
+                      '• स्टेप 2 — फ्लोटिंग बटन और बैटरी: Floating Overlay चालू करें ताकि मिनी ON/OFF बटन स्क्रीन पर रहे, और 24×7 स्कैनिंग के लिए Unrestricted Battery ऑन करें।\n'
+                      '• स्टेप 3 — प्लेटफ़ॉर्म और फ़िल्टर: अपने डिलीवरी ऐप्स चुनें और न्यूनतम किराया (₹), पिकअप रेंज (km), और ड्रॉप रेंज (km) सेट करें।\n'
+                      '• स्टेप 4 — टर्बो इंजन चालू करें: होम पर LIVE बटन चालू करें और अपना डिलीवरी पार्टनर ऐप ऑनलाइन रखें।',
+                ),
+                guideCard(
+                  icon: Icons.auto_awesome_rounded,
+                  color: const Color(0xFFF97316),
+                  titleEn: '3. Key Features Explained',
+                  titleHi: '3. सभी मुख्य फ़ीचर्स की जानकारी',
+                  bodyEn:
+                      '• Minimum Fare Filter: Only accepts orders equal to or above your chosen ₹ amount; low-fare orders are skipped.\n'
+                      '• Pickup & Drop Range: Prevents long-distance pickups or far-away drop locations outside your km limit.\n'
+                      '• Go-Home Route Lock: Turn this ON at shift end so only orders moving toward your home area are accepted.\n'
+                      '• Speed Engine (Turbo 165ms / Balanced 260ms / Natural 420ms): Adjust reaction speed from the center ⚡ button.\n'
+                      '• Live Plan Countdown & Keys: Check live remaining time on Home & Profile, or unlock plans via View All Plans / Use Key.',
+                  bodyHi:
+                      '• न्यूनतम किराया फ़िल्टर: केवल आपके तय किए गए ₹ या उससे ज़्यादा किराए वाले ऑर्डर स्वीकार करता है; कम किराए वाले ऑर्डर छोड़ देता है।\n'
+                      '• पिकअप और ड्रॉप दूरी: आपकी तय km सीमा से ज़्यादा दूर के पिकअप या ड्रॉप ऑर्डर को रोकता है।\n'
+                      '• घर वापसी मोड (Go-Home): शिफ्ट खत्म होने पर इसे ON करें ताकि सिर्फ आपके घर की तरफ जाने वाले ऑर्डर ही Accept हों।\n'
+                      '• स्पीड इंजन (Turbo 165ms / Balanced 260ms / Natural 420ms): बीच वाले ⚡ बटन से रिएक्शन स्पीड बदलें।\n'
+                      '• लाइव प्लान टाइमर और की: होम और प्रोफाइल पर बचा हुआ समय देखें, या View All Plans / Use Key से प्लान अनलॉक करें।',
+                ),
+                guideCard(
+                  icon: Icons.health_and_safety_rounded,
+                  color: const Color(0xFF9333EA),
+                  titleEn: '4. Important Safety Tips & FAQ',
+                  titleHi: '4. ज़रूरी सावधानियां',
+                  bodyEn:
+                      '• Keep your delivery app open or in the background with mobile internet ON.\n'
+                      '• Pause the Turbo Engine (OFF) whenever you are taking a break, eating, or fueling up so unwanted orders are not accepted automatically.',
+                  bodyHi:
+                      '• अपने डिलीवरी पार्टनर ऐप को मोबाइल इंटरनेट के साथ बैकग्राउंड में खुला रखें।\n'
+                      '• ब्रेक, खाना खाने या पेट्रोल भरवाते समय टर्बो इंजन को OFF (Pause) कर दें ताकि अनचाहे ऑर्डर अपने-आप स्वीकार न हों।',
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildHomeTab() {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
@@ -1295,7 +1522,12 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
                 child: Text(_hindi ? 'हिंदी' : 'EN', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Color(0xFF0F172A))),
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 4),
+            IconButton(
+              tooltip: _hindi ? 'मदद / गाइड' : 'App Guide',
+              icon: const Icon(Icons.help_outline_rounded, color: Color(0xFF2563EB), size: 25),
+              onPressed: _openBilingualGuide,
+            ),
             IconButton(
               icon: const Icon(Icons.notifications_none_rounded, color: Color(0xFF0F172A), size: 26),
               onPressed: () {
@@ -1912,6 +2144,16 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
           ],
         ),
         const SizedBox(height: 12),
+        Card(
+          color: Colors.white,
+          child: ListTile(
+            leading: const Icon(Icons.menu_book_rounded, color: Color(0xFF2563EB)),
+            title: const Text('App Guide & How to Use / ऐप कैसे इस्तेमाल करें', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+            subtitle: const Text('Hindi + English step-by-step walkthrough'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _openBilingualGuide,
+          ),
+        ),
         Card(
           color: Colors.white,
           child: ListTile(
