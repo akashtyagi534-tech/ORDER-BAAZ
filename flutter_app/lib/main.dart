@@ -11,7 +11,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 
 const String BASE_URL = String.fromEnvironment(
   'API_BASE_URL',
-  defaultValue: 'https://orderbaaz-pro.up.railway.app',
+  defaultValue: 'https://order-baaz-production.up.railway.app',
 );
 const String APP_MODE = String.fromEnvironment('APP_MODE', defaultValue: 'client');
 const int APP_BUILD = int.fromEnvironment('APP_BUILD', defaultValue: 1);
