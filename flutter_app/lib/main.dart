@@ -579,7 +579,23 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator(color: Color(0xFF00E676))));
+      return Scaffold(
+        body: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(28),
+                child: Image.asset('assets/icon/app_logo.png', width: 136, height: 136, fit: BoxFit.contain),
+              ),
+              const SizedBox(height: 18),
+              const Text('OrderBaaz Pro v4.0', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF00E676))),
+              const SizedBox(height: 16),
+              const CircularProgressIndicator(color: Color(0xFF00E676)),
+            ],
+          ),
+        ),
+      );
     }
 
     if (_maintenanceMode) {
@@ -611,28 +627,37 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
     if (_phone == null) {
       return Scaffold(
         body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text('⚡ OrderBaaz Pro v4', style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: Color(0xFF00E676))),
-                const SizedBox(height: 6),
-                const Text('Turbo Back-to-Back Order Grabber & Live Heat-Radar', style: TextStyle(color: Colors.white70)),
-                const SizedBox(height: 24),
-                TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Rider Full Name', border: OutlineInputBorder())),
-                const SizedBox(height: 12),
-                TextField(controller: _phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Mobile Number', border: OutlineInputBorder())),
-                const SizedBox(height: 12),
-                TextField(controller: _passCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Create / Enter Password', border: OutlineInputBorder())),
-                const SizedBox(height: 20),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00E676), foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 16)),
-                  onPressed: _loginOrRegister,
-                  child: const Text('ACTIVATE TURBO ORDER ENGINE', style: TextStyle(fontWeight: FontWeight.bold)),
-                ),
-              ],
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(24),
+                      child: Image.asset('assets/icon/app_logo.png', width: 112, height: 112, fit: BoxFit.contain),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text('⚡ OrderBaaz Pro v4', textAlign: TextAlign.center, style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Color(0xFF00E676))),
+                  const SizedBox(height: 6),
+                  const Text('Turbo Back-to-Back Order Grabber & Live Heat-Radar', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
+                  const SizedBox(height: 24),
+                  TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Rider Full Name', border: OutlineInputBorder())),
+                  const SizedBox(height: 12),
+                  TextField(controller: _phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Mobile Number', border: OutlineInputBorder())),
+                  const SizedBox(height: 12),
+                  TextField(controller: _passCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Create / Enter Password', border: OutlineInputBorder())),
+                  const SizedBox(height: 20),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00E676), foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 16)),
+                    onPressed: _loginOrRegister,
+                    child: const Text('ACTIVATE TURBO ORDER ENGINE', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -663,14 +688,31 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
 
     if (!_subActive) {
       return Scaffold(
-        appBar: AppBar(title: const Text('OrderBaaz Pro Pass'), actions: [IconButton(onPressed: _refreshStatus, icon: const Icon(Icons.refresh))]),
+        appBar: AppBar(
+          title: Row(
+            children: [
+              ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.asset('assets/icon/app_logo.png', width: 30, height: 30, fit: BoxFit.cover)),
+              const SizedBox(width: 10),
+              const Text('OrderBaaz Pro Pass'),
+            ],
+          ),
+          actions: [IconButton(onPressed: _refreshStatus, icon: const Icon(Icons.refresh))],
+        ),
         body: ListView(
           padding: const EdgeInsets.all(18),
           children: [
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(color: const Color(0xFF1A2234), borderRadius: BorderRadius.circular(14)),
-              child: Text('Hello $_name ($_phone) — Activate your plan to unlock Notification Wake-Jump, 0.1s Voice Auto-Picker & Zero-ETA Polygon.', style: const TextStyle(fontWeight: FontWeight.bold)),
+              child: Row(
+                children: [
+                  ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.asset('assets/icon/app_logo.png', width: 64, height: 64, fit: BoxFit.contain)),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Text('Hello $_name ($_phone) — Activate your plan to unlock Notification Wake-Jump, 0.1s Voice Auto-Picker & Zero-ETA Polygon.', style: const TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 14),
             ..._plans.map((p) => Card(
@@ -715,7 +757,13 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('⚡ OrderBaaz Turbo'),
+        title: Row(
+          children: [
+            ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.asset('assets/icon/app_logo.png', width: 30, height: 30, fit: BoxFit.cover)),
+            const SizedBox(width: 10),
+            const Text('OrderBaaz Pro', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          ],
+        ),
         actions: [
           IconButton(
             tooltip: 'Check Update',
@@ -1109,7 +1157,13 @@ class _AdminShellState extends State<AdminShell> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('🛡️ OrderBaaz Admin'),
+        title: Row(
+          children: [
+            ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.asset('assets/icon/app_logo.png', width: 30, height: 30, fit: BoxFit.cover)),
+            const SizedBox(width: 10),
+            const Text('OrderBaaz Admin', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          ],
+        ),
         actions: [
           IconButton(
             tooltip: 'Check Update',

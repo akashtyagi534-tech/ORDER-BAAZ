@@ -51,6 +51,61 @@ jobs:
               -dname "CN=OrderBaaz Pro, OU=Mobile, O=OrderBaaz, L=Jabalpur, ST=MP, C=IN"
           fi
           cp .keystore/orderbaaz-release.jks android/app/orderbaaz-release.jks
+          python3 -m pip install -q pillow
+          python3 -c '
+          import os
+          from PIL import Image
+
+          src = Image.open("assets/icon/app_logo_src.jpg").convert("RGBA")
+          w, h = src.size
+          crop_w = min(w, int(h * 1.12))
+          left = (w - crop_w) // 2
+          cropped = src.crop((left, 0, left + crop_w, h))
+
+          bg_color = (8, 12, 20, 255)
+          sq = Image.new("RGBA", (crop_w, crop_w), bg_color)
+          sq.paste(cropped, (0, (crop_w - h) // 2), cropped)
+          logo_1024 = sq.resize((1024, 1024), Image.Resampling.LANCZOS)
+          logo_1024.save("assets/icon/app_logo.png", "PNG")
+
+          densities = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          for folder, size in densities.items():
+              out_dir = f"android/app/src/main/res/{folder}"
+              os.makedirs(out_dir, exist_ok=True)
+              icon = logo_1024.resize((size, size), Image.Resampling.LANCZOS)
+              icon.save(f"{out_dir}/ic_launcher.png", "PNG")
+
+          os.makedirs("android/app/src/main/res/drawable", exist_ok=True)
+          fg = Image.new("RGBA", (432, 432), (0, 0, 0, 0))
+          inner = logo_1024.resize((288, 288), Image.Resampling.LANCZOS)
+          fg.paste(inner, (72, 72), inner)
+          fg.save("android/app/src/main/res/drawable/ic_launcher_foreground.png", "PNG")
+
+          os.makedirs("android/app/src/main/res/values", exist_ok=True)
+          with open("android/app/src/main/res/values/ic_launcher_background.xml", "w") as f:
+              f.write("""<?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#080C14</color>
+          </resources>
+          """)
+
+          os.makedirs("android/app/src/main/res/mipmap-anydpi-v26", exist_ok=True)
+          adaptive_xml = """<?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background"/>
+              <foreground android:drawable="@drawable/ic_launcher_foreground"/>
+          </adaptive-icon>
+          """
+          for name in ("ic_launcher.xml", "ic_launcher_round.xml"):
+              with open(f"android/app/src/main/res/mipmap-anydpi-v26/{name}", "w") as f:
+                  f.write(adaptive_xml)
+          '
           cat << 'XML' > android/app/src/main/res/values/strings.xml
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
