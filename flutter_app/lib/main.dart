@@ -156,6 +156,8 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
   bool _subActive = false;
   bool _deviceMismatch = false;
   int _daysLeft = 0;
+  String _planTier = 'Normal';
+  String _photoB64 = '';
   bool _maintenanceMode = false;
   String _maintenanceMsg = '';
   String _maintenanceB64 = '';
@@ -370,8 +372,17 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
           _maintenanceB64 = d['maintenance_image_b64'] ?? '';
           _requireSelfie = d['require_selfie'] ?? false;
           _upiId = d['upi_id'] ?? 'orderbaaz@upi';
-          _plans = d['plans'] ?? [];
+          _plans = (d['plans'] as List<dynamic>? ?? []).where((p) => p['visible'] != false).toList();
           _broadcast = d['broadcast_message'] ?? '';
+          if (_plans.isNotEmpty) _selectedPlanId = _plans.first['id'];
+        });
+      }
+      final pr = await http.get(Uri.parse('$baseUrl/api/plans')).timeout(const Duration(seconds: 10));
+      if (pr.statusCode == 200) {
+        final pd = jsonDecode(pr.body);
+        setState(() {
+          _plans = pd['plans'] ?? _plans;
+          _upiId = pd['upi_id'] ?? _upiId;
           if (_plans.isNotEmpty) _selectedPlanId = _plans.first['id'];
         });
       }
@@ -389,13 +400,46 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
             _subActive = d['subscription_active'] ?? false;
             _deviceMismatch = d['device_mismatch'] ?? false;
             _daysLeft = d['days_left'] ?? 0;
+            _planTier = d['plan_tier'] ?? 'Normal';
+            if ((d['photo_base64'] ?? '').toString().isNotEmpty) {
+              _photoB64 = d['photo_base64'];
+            }
             _maintenanceMode = d['maintenance_mode'] ?? false;
+            _maintenanceMsg = d['maintenance_message'] ?? _maintenanceMsg;
             _maintenanceB64 = d['maintenance_image_b64'] ?? '';
             _broadcast = d['broadcast_message'] ?? '';
           });
         }
       }
     } catch (_) {}
+  }
+
+  Future<void> _uploadRiderPhoto(ImageSource source) async {
+    if (_phone == null) return;
+    try {
+      final pic = await ImagePicker().pickImage(
+        source: source,
+        preferredCameraDevice: CameraDevice.front,
+        imageQuality: 45,
+        maxWidth: 600,
+      );
+      if (pic == null) return;
+      final bytes = await pic.readAsBytes();
+      final b64 = base64Encode(bytes);
+      setState(() => _photoB64 = b64);
+      final res = await http.post(
+        Uri.parse('$baseUrl/api/rider/upload-photo'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'phone': _phone, 'photo_base64': b64}),
+      );
+      if (res.statusCode == 200) {
+        _snack('Profile Photo Updated!');
+      } else {
+        _snack('Photo upload failed: HTTP ${res.statusCode}');
+      }
+    } catch (e) {
+      _snack('Photo error: $e');
+    }
   }
 
   Future<void> _loginOrRegister() async {
@@ -434,6 +478,8 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
           _name = d['name'];
           _subActive = d['subscription_active'] ?? false;
           _daysLeft = d['days_left'] ?? 0;
+          _planTier = d['plan_tier'] ?? 'Normal';
+          _photoB64 = d['photo_base64'] ?? '';
         });
         _addLog('Logged in as ${d['name']} (${d['phone']})');
         await _loadNearbyStores();
@@ -574,10 +620,22 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
               icon: const Icon(Icons.camera_alt),
               label: const Text('Capture Live Selfie', style: TextStyle(fontWeight: FontWeight.bold)),
               onPressed: () async {
-                final pic = await ImagePicker().pickImage(source: ImageSource.camera, preferredCameraDevice: CameraDevice.front, imageQuality: 50);
-                if (pic != null && ctx.mounted) {
-                  setState(() => _selfieVerified = true);
-                  Navigator.of(ctx).pop();
+                final pic = await ImagePicker().pickImage(source: ImageSource.camera, preferredCameraDevice: CameraDevice.front, imageQuality: 45, maxWidth: 600);
+                if (pic != null) {
+                  final bytes = await pic.readAsBytes();
+                  final b64 = base64Encode(bytes);
+                  setState(() {
+                    _selfieVerified = true;
+                    _photoB64 = b64;
+                  });
+                  if (_phone != null) {
+                    http.post(
+                      Uri.parse('$baseUrl/api/rider/upload-photo'),
+                      headers: {'Content-Type': 'application/json'},
+                      body: jsonEncode({'phone': _phone, 'photo_base64': b64}),
+                    ).catchError((_) => http.Response('', 500));
+                  }
+                  if (ctx.mounted) Navigator.of(ctx).pop();
                   _snack('Rider Selfie Verified!');
                 }
               },
@@ -1567,7 +1625,89 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
     );
   }
 
+  void _openAllPlansSheet() async {
+    await _fetchPublicConfig();
+    if (!mounted) return;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFFF5F7FB),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.78,
+          maxChildSize: 0.92,
+          builder: (_, scrollCtrl) => ListView(
+            controller: scrollCtrl,
+            padding: const EdgeInsets.all(18),
+            children: [
+              Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: const Color(0xFFCBD5E1), borderRadius: BorderRadius.circular(4)))),
+              const SizedBox(height: 12),
+              const Text('Subscription Plans', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
+              const SizedBox(height: 10),
+              ..._plans.map((p) {
+                final isVip = (p['tier'] ?? 'Normal') == 'VIP';
+                return Card(
+                  color: Colors.white,
+                  child: RadioListTile<String>(
+                    value: p['id'].toString(),
+                    groupValue: _selectedPlanId,
+                    onChanged: (v) {
+                      setState(() => _selectedPlanId = v!);
+                      setSheetState(() {});
+                    },
+                    title: Row(
+                      children: [
+                        Expanded(child: Text('${p['name']} — ₹${p['price']}', style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF0F172A)))),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: isVip ? const Color(0xFFFEF3C7) : const Color(0xFFEFF6FF),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(isVip ? 'VIP' : 'NORMAL', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: isVip ? const Color(0xFFD97706) : const Color(0xFF2563EB))),
+                        ),
+                      ],
+                    ),
+                    subtitle: Text('${p['days']} Days • ${p['badge'] ?? 'Full Access'}'),
+                  ),
+                );
+              }),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Pay to UPI: $_upiId', style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF2563EB))),
+                    const SizedBox(height: 8),
+                    TextField(controller: _utrCtrl, decoration: const InputDecoration(labelText: '12-Digit UPI UTR Number', border: OutlineInputBorder(), isDense: true)),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+                        onPressed: () async {
+                          await _submitUtr();
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                        },
+                        child: const Text('SUBMIT UTR FOR ACTIVATION', style: TextStyle(fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildProfileTab() {
+    final isVip = _planTier == 'VIP';
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -1576,13 +1716,33 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
           decoration: BoxDecoration(color: const Color(0xFF0F172A), borderRadius: BorderRadius.circular(18)),
           child: Row(
             children: [
-              ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.asset('assets/icon/app_logo.png', width: 54, height: 54, fit: BoxFit.contain)),
+              CircleAvatar(
+                radius: 32,
+                backgroundColor: const Color(0xFF1E293B),
+                backgroundImage: _photoB64.isNotEmpty ? MemoryImage(base64Decode(_photoB64.split(',').last)) : null,
+                child: _photoB64.isEmpty
+                    ? ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.asset('assets/icon/app_logo.png', width: 46, height: 46, fit: BoxFit.contain))
+                    : null,
+              ),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(_name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 17)),
+                    Row(
+                      children: [
+                        Flexible(child: Text(_name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 17), overflow: TextOverflow.ellipsis)),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: isVip ? const Color(0xFFF59E0B) : const Color(0xFF2563EB),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(isVip ? 'VIP' : 'NORMAL', style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900)),
+                        ),
+                      ],
+                    ),
                     Text('$_phone • $_city • $_vehicle', style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12)),
                     const SizedBox(height: 4),
                     Text('Plan Active: $_daysLeft Days Left', style: const TextStyle(color: Color(0xFF4ADE80), fontWeight: FontWeight.bold, fontSize: 12)),
@@ -1592,7 +1752,40 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
             ],
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xFF0F172A), side: const BorderSide(color: Color(0xFFE2E8F0)), padding: const EdgeInsets.symmetric(vertical: 12)),
+                onPressed: () => _uploadRiderPhoto(ImageSource.camera),
+                icon: const Icon(Icons.camera_alt, color: Color(0xFF2563EB), size: 18),
+                label: const Text('Take Photo', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xFF0F172A), side: const BorderSide(color: Color(0xFFE2E8F0)), padding: const EdgeInsets.symmetric(vertical: 12)),
+                onPressed: () => _uploadRiderPhoto(ImageSource.gallery),
+                icon: const Icon(Icons.photo_library, color: Color(0xFFF97316), size: 18),
+                label: const Text('Upload Photo', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Card(
+          color: Colors.white,
+          child: ListTile(
+            leading: const Icon(Icons.workspace_premium, color: Color(0xFFF59E0B)),
+            title: const Text('View All Plans & Pricing', style: TextStyle(fontWeight: FontWeight.bold)),
+            subtitle: const Text('Upgrade to VIP or extend subscription'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _openAllPlansSheet,
+          ),
+        ),
+        const SizedBox(height: 8),
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
@@ -1662,6 +1855,7 @@ class _AdminShellState extends State<AdminShell> {
   List<dynamic> _riders = [];
   List<dynamic> _payments = [];
   List<dynamic> _keys = [];
+  List<Map<String, dynamic>> _editablePlans = [];
   bool _maintenance = false;
   bool _forceUpdate = false;
   bool _requireSelfie = false;
@@ -1704,6 +1898,12 @@ class _AdminShellState extends State<AdminShell> {
           _gkeyCtrl.text = cfg['google_maps_api_key'] ?? '';
           _upiCtrl.text = cfg['upi_id'] ?? '';
           _plansCtrl.text = cfg['plans_json'] ?? '';
+          try {
+            final parsed = jsonDecode(_plansCtrl.text.isEmpty ? '[]' : _plansCtrl.text) as List<dynamic>;
+            _editablePlans = parsed.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+          } catch (_) {
+            _editablePlans = [];
+          }
           _msgCtrl.text = cfg['broadcast_message'] ?? '';
           _maintMsgCtrl.text = cfg['maintenance_message'] ?? '';
           _latestVerCtrl.text = cfg['latest_app_version'] ?? '4.0.10';
@@ -1782,12 +1982,12 @@ class _AdminShellState extends State<AdminShell> {
     }
   }
 
-  Future<void> _riderAction(int riderId, String action, {int days = 30}) async {
+  Future<void> _riderAction(int riderId, String action, {int days = 30, String? planTier}) async {
     try {
       final res = await http.post(
         Uri.parse('$baseUrl/api/admin/rider-action'),
         headers: _headers,
-        body: jsonEncode({'rider_id': riderId, 'action': action, 'days': days}),
+        body: jsonEncode({'rider_id': riderId, 'action': action, 'days': days, if (planTier != null) 'plan_tier': planTier}),
       );
       if (res.statusCode == 200) {
         _snack('Rider updated ($action)');
@@ -1796,6 +1996,132 @@ class _AdminShellState extends State<AdminShell> {
     } catch (e) {
       _snack('Error: $e');
     }
+  }
+
+  Future<void> _savePlansLive() async {
+    try {
+      final res = await http.post(
+        Uri.parse('$baseUrl/api/admin/plans'),
+        headers: _headers,
+        body: jsonEncode({'plans': _editablePlans}),
+      );
+      if (res.statusCode == 200) {
+        _snack('Plans & Pricing Saved Live!');
+        _loadAll();
+      } else {
+        _snack('Save plans failed: HTTP ${res.statusCode}');
+      }
+    } catch (e) {
+      _snack('Error saving plans: $e');
+    }
+  }
+
+  Future<void> _editPlanDialog(int? idx) async {
+    final existing = idx != null ? _editablePlans[idx] : <String, dynamic>{};
+    final nameCtrl = TextEditingController(text: (existing['name'] ?? 'New Plan').toString());
+    final priceCtrl = TextEditingController(text: (existing['price'] ?? 149).toString());
+    final daysCtrl = TextEditingController(text: (existing['days'] ?? 7).toString());
+    final badgeCtrl = TextEditingController(text: (existing['badge'] ?? 'Popular').toString());
+    String tier = (existing['tier'] ?? 'Normal').toString();
+    bool visible = existing['visible'] != false;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          backgroundColor: Colors.white,
+          title: Text(idx == null ? 'Add Subscription Plan' : 'Edit Plan'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Plan Title', border: OutlineInputBorder(), isDense: true)),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(child: TextField(controller: priceCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Price (₹)', border: OutlineInputBorder(), isDense: true))),
+                    const SizedBox(width: 8),
+                    Expanded(child: TextField(controller: daysCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Days', border: OutlineInputBorder(), isDense: true))),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextField(controller: badgeCtrl, decoration: const InputDecoration(labelText: 'Badge', border: OutlineInputBorder(), isDense: true)),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  initialValue: tier == 'VIP' ? 'VIP' : 'Normal',
+                  decoration: const InputDecoration(labelText: 'Tier', border: OutlineInputBorder(), isDense: true),
+                  items: const [
+                    DropdownMenuItem(value: 'Normal', child: Text('Normal')),
+                    DropdownMenuItem(value: 'VIP', child: Text('VIP')),
+                  ],
+                  onChanged: (v) => setDlg(() => tier = v ?? 'Normal'),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Visible to Riders'),
+                  value: visible,
+                  onChanged: (v) => setDlg(() => visible = v),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+              onPressed: () {
+                final item = {
+                  'id': existing['id'] ?? 'plan_${DateTime.now().millisecondsSinceEpoch}',
+                  'name': nameCtrl.text.trim(),
+                  'price': int.tryParse(priceCtrl.text.trim()) ?? 149,
+                  'days': int.tryParse(daysCtrl.text.trim()) ?? 7,
+                  'tier': tier,
+                  'visible': visible,
+                  'badge': badgeCtrl.text.trim(),
+                };
+                setState(() {
+                  if (idx == null) {
+                    _editablePlans.add(item);
+                  } else {
+                    _editablePlans[idx] = item;
+                  }
+                });
+                Navigator.of(ctx).pop();
+                _savePlansLive();
+              },
+              child: const Text('Save Plan'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showPhotoPreview(String name, String b64) {
+    if (b64.isEmpty) return;
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.black,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AppBar(
+              backgroundColor: Colors.black,
+              foregroundColor: Colors.white,
+              title: Text(name, style: const TextStyle(fontSize: 15)),
+              leading: IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.of(ctx).pop()),
+            ),
+            SizedBox(
+              height: 360,
+              child: InteractiveViewer(
+                child: Image.memory(base64Decode(b64.split(',').last), fit: BoxFit.contain),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _showCustomDaysDialog(Map<String, dynamic> rider) async {
@@ -1976,6 +2302,10 @@ class _AdminShellState extends State<AdminShell> {
                         final status = (r['plan_status'] ?? 'Expired').toString();
                         final color = _statusColor(status);
                         final isBlocked = r['is_blocked'] == true;
+                        final tier = (r['plan_tier'] ?? 'Normal').toString();
+                        final isVip = tier == 'VIP';
+                        final photoB64 = (r['photo_base64'] ?? '').toString();
+                        final initial = (r['name'] ?? 'R').toString().isNotEmpty ? (r['name'] ?? 'R').toString()[0].toUpperCase() : 'R';
                         return Card(
                           color: Colors.white,
                           surfaceTintColor: Colors.white,
@@ -1986,20 +2316,51 @@ class _AdminShellState extends State<AdminShell> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
-                                    Expanded(child: Text('#${r['id']} • ${r['name']} (${r['phone']})', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Color(0xFF0F172A)))),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                      decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8), border: Border.all(color: color)),
-                                      child: Text(status.toUpperCase(), style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.w800)),
+                                    GestureDetector(
+                                      onTap: () => _showPhotoPreview('${r['name']} (${r['phone']})', photoB64),
+                                      child: CircleAvatar(
+                                        radius: 22,
+                                        backgroundColor: const Color(0xFFEFF6FF),
+                                        backgroundImage: photoB64.isNotEmpty ? MemoryImage(base64Decode(photoB64.split(',').last)) : null,
+                                        child: photoB64.isEmpty ? Text(initial, style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF2563EB))) : null,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text('#${r['id']} • ${r['name']} (${r['phone']})', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Color(0xFF0F172A))),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            'Days: ${r['days_left']} | Expiry: ${r['expires_at']} | Orders: ${r['orders_picked'] ?? 0}',
+                                            style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Column(
+                                      crossAxisAlignment: CrossAxisAlignment.end,
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: isVip ? const Color(0xFFFEF3C7) : const Color(0xFFEFF6FF),
+                                            borderRadius: BorderRadius.circular(6),
+                                            border: Border.all(color: isVip ? const Color(0xFFF59E0B) : const Color(0xFF93C5FD)),
+                                          ),
+                                          child: Text(isVip ? 'VIP' : 'NORMAL', style: TextStyle(color: isVip ? const Color(0xFFD97706) : const Color(0xFF2563EB), fontSize: 9, fontWeight: FontWeight.w900)),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                          decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(6), border: Border.all(color: color)),
+                                          child: Text(status.toUpperCase(), style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.w800)),
+                                        ),
+                                      ],
                                     ),
                                   ],
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  'Days Left: ${r['days_left']} | Expiry: ${r['expires_at']} | Orders: ${r['orders_picked'] ?? 0} | Device: ${r['device_id'].toString().isEmpty ? 'Unbound' : 'Locked'}',
-                                  style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
                                 ),
                                 const SizedBox(height: 8),
                                 Wrap(
@@ -2007,9 +2368,19 @@ class _AdminShellState extends State<AdminShell> {
                                   runSpacing: 6,
                                   children: [
                                     ElevatedButton(
+                                      style: ElevatedButton.styleFrom(backgroundColor: isVip ? const Color(0xFF64748B) : const Color(0xFFF59E0B), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), minimumSize: Size.zero),
+                                      onPressed: () => _riderAction(r['id'], 'set_tier', planTier: isVip ? 'Normal' : 'VIP'),
+                                      child: Text(isVip ? 'Set Normal' : 'Make VIP', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                    ),
+                                    ElevatedButton(
                                       style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), minimumSize: Size.zero),
                                       onPressed: () => _riderAction(r['id'], 'activate', days: 7),
                                       child: const Text('+7D', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                    ),
+                                    ElevatedButton(
+                                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0EA5E9), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), minimumSize: Size.zero),
+                                      onPressed: () => _riderAction(r['id'], 'activate', days: 15),
+                                      child: const Text('+15D', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                                     ),
                                     ElevatedButton(
                                       style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), minimumSize: Size.zero),
@@ -2046,10 +2417,51 @@ class _AdminShellState extends State<AdminShell> {
                     ],
                   ),
 
-                  // TAB 2: ACTIVATION KEYS & UPI PAYMENTS
+                  // TAB 2: MANAGE PLANS, ACTIVATION KEYS & UPI PAYMENTS
                   ListView(
                     padding: const EdgeInsets.all(14),
                     children: [
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text('Manage Plans & Pricing', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Color(0xFF0F172A))),
+                                TextButton.icon(onPressed: () => _editPlanDialog(null), icon: const Icon(Icons.add, size: 18), label: const Text('Add Plan')),
+                              ],
+                            ),
+                            ..._editablePlans.asMap().entries.map((entry) {
+                              final idx = entry.key;
+                              final p = entry.value;
+                              final isVip = (p['tier'] ?? 'Normal') == 'VIP';
+                              return ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                title: Text('${p['name']} — ₹${p['price']} (${p['days']}D)', style: const TextStyle(fontWeight: FontWeight.bold)),
+                                subtitle: Text('Tier: ${isVip ? 'VIP' : 'Normal'} • ${p['visible'] != false ? 'Visible' : 'Hidden'}'),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    IconButton(icon: const Icon(Icons.edit, color: Color(0xFF2563EB), size: 20), onPressed: () => _editPlanDialog(idx)),
+                                    IconButton(
+                                      icon: const Icon(Icons.delete_outline, color: Color(0xFFDC2626), size: 20),
+                                      onPressed: () {
+                                        setState(() => _editablePlans.removeAt(idx));
+                                        _savePlansLive();
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
                       Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),

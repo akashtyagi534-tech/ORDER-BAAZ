@@ -37,7 +37,7 @@ class AppConfig(Base):
     upi_id = Column(String(120), default="orderbaaz@upi")
     upi_qr_url = Column(Text, default="")
     support_whatsapp = Column(String(30), default="919999999999")
-    plans_json = Column(Text, default='[{"id":"plan_7","name":"7 Days Starter","days":7,"price":149,"badge":"Trial"},{"id":"plan_30","name":"30 Days OrderBaaz Pro","days":30,"price":499,"badge":"Most Popular"},{"id":"plan_90","name":"90 Days Turbo Max","days":90,"price":1199,"badge":"Best Value"}]')
+    plans_json = Column(Text, default='[{"id":"plan_7","name":"Starter 7 Days","days":7,"price":149,"tier":"Normal","visible":true,"badge":"Starter"},{"id":"plan_15","name":"Pro 15 Days","days":15,"price":299,"tier":"Normal","visible":true,"badge":"Popular"},{"id":"plan_30","name":"VIP 30 Days","days":30,"price":499,"tier":"VIP","visible":true,"badge":"VIP Turbo"}]')
     maintenance_mode = Column(Boolean, default=False)
     maintenance_message = Column(Text, default="Server upgrade in progress. Please check back shortly.")
     maintenance_image_b64 = Column(Text, default="")
@@ -57,6 +57,8 @@ class RiderUser(Base):
     device_id = Column(String(160), default="")
     is_blocked = Column(Boolean, default=False)
     orders_picked = Column(Integer, default=0)
+    plan_tier = Column(String(20), default="Normal")
+    photo_base64 = Column(Text, default="")
     sub_expires_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
@@ -93,6 +95,8 @@ def run_safe_migrations():
     statements = [
         "ALTER TABLE rider_users ADD COLUMN device_id VARCHAR(160) DEFAULT ''",
         "ALTER TABLE rider_users ADD COLUMN orders_picked INTEGER DEFAULT 0",
+        "ALTER TABLE rider_users ADD COLUMN plan_tier VARCHAR(20) DEFAULT 'Normal'",
+        "ALTER TABLE rider_users ADD COLUMN photo_base64 TEXT DEFAULT ''",
         "ALTER TABLE app_config ADD COLUMN maintenance_message TEXT DEFAULT 'Server upgrade in progress.'",
         "ALTER TABLE app_config ADD COLUMN latest_app_version VARCHAR(40) DEFAULT '4.0.8'",
         "ALTER TABLE app_config ADD COLUMN force_update BOOLEAN DEFAULT FALSE",
@@ -200,6 +204,16 @@ class RiderActionReq(BaseModel):
     rider_id: int
     action: str
     days: int = 30
+    plan_tier: Optional[str] = None
+
+
+class UploadPhotoReq(BaseModel):
+    phone: str
+    photo_base64: str
+
+
+class PlansUpdateReq(BaseModel):
+    plans: list
 
 
 def normalize_phone(raw: str) -> str:
@@ -238,6 +252,36 @@ def public_config(db: Session = Depends(get_db)):
     }
 
 
+@app.get("/api/plans")
+def get_public_plans(db: Session = Depends(get_db)):
+    cfg = get_or_create_config(db)
+    try:
+        plans = json.loads(cfg.plans_json or "[]")
+    except Exception:
+        plans = []
+    visible_plans = [p for p in plans if p.get("visible", True)]
+    return {"plans": visible_plans, "upi_id": cfg.upi_id, "support_whatsapp": cfg.support_whatsapp}
+
+
+@app.post("/api/admin/plans")
+def update_admin_plans(payload: PlansUpdateReq, db: Session = Depends(get_db), _: None = Depends(verify_admin)):
+    cfg = get_or_create_config(db)
+    cfg.plans_json = json.dumps(payload.plans)
+    db.commit()
+    return {"status": "saved", "plans": payload.plans}
+
+
+@app.post("/api/rider/upload-photo")
+def upload_rider_photo(payload: UploadPhotoReq, db: Session = Depends(get_db)):
+    phone = normalize_phone(payload.phone)
+    user = db.query(RiderUser).filter(RiderUser.phone == phone).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Rider not found")
+    user.photo_base64 = payload.photo_base64.strip()
+    db.commit()
+    return {"status": "uploaded"}
+
+
 def _build_auth_response(user: RiderUser) -> dict:
     now = datetime.utcnow()
     is_active = (not user.is_blocked) and (user.sub_expires_at is not None and user.sub_expires_at > now)
@@ -251,6 +295,8 @@ def _build_auth_response(user: RiderUser) -> dict:
         "subscription_active": is_active,
         "days_left": days_left,
         "orders_picked": user.orders_picked or 0,
+        "plan_tier": user.plan_tier or "Normal",
+        "photo_base64": user.photo_base64 or "",
     }
 
 
@@ -314,7 +360,10 @@ def rider_status(phone: str, device_id: str = "", db: Session = Depends(get_db))
         "is_blocked": user.is_blocked,
         "device_mismatch": device_mismatch,
         "days_left": days_left,
+        "plan_tier": user.plan_tier or "Normal",
+        "photo_base64": user.photo_base64 or "",
         "maintenance_mode": cfg.maintenance_mode,
+        "maintenance_message": cfg.maintenance_message,
         "maintenance_image_b64": cfg.maintenance_image_b64,
         "broadcast_message": cfg.broadcast_message,
     }
@@ -499,6 +548,8 @@ def admin_overview(db: Session = Depends(get_db), _: None = Depends(verify_admin
             "is_blocked": r.is_blocked,
             "active": is_active,
             "plan_status": plan_status,
+            "plan_tier": r.plan_tier or "Normal",
+            "photo_base64": r.photo_base64 or "",
             "days_left": days_left,
             "expires_at": r.sub_expires_at.strftime("%Y-%m-%d") if r.sub_expires_at else "N/A",
             "orders_picked": orders,
@@ -612,6 +663,10 @@ def admin_rider_action(payload: RiderActionReq, db: Session = Depends(get_db), _
         base = user.sub_expires_at if (user.sub_expires_at and user.sub_expires_at > now) else now
         user.sub_expires_at = base + timedelta(days=payload.days)
         user.is_blocked = False
+        if payload.plan_tier in ("Normal", "VIP"):
+            user.plan_tier = payload.plan_tier
+    elif payload.action == "set_tier":
+        user.plan_tier = "VIP" if payload.plan_tier == "VIP" else "Normal"
     elif payload.action == "block":
         user.is_blocked = True
     elif payload.action == "unblock":
