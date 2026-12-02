@@ -282,10 +282,19 @@ def upload_rider_photo(payload: UploadPhotoReq, db: Session = Depends(get_db)):
     return {"status": "uploaded"}
 
 
+def _expiry_meta(sub_expires_at: Optional[datetime], now: datetime) -> tuple[str, int, int]:
+    if not sub_expires_at:
+        return "", 0, 0
+    iso = sub_expires_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+    rem = max(0, int((sub_expires_at - now).total_seconds()))
+    days_left = max(0, (sub_expires_at - now).days) if rem > 0 else 0
+    return iso, rem, days_left
+
+
 def _build_auth_response(user: RiderUser) -> dict:
     now = datetime.utcnow()
-    is_active = (not user.is_blocked) and (user.sub_expires_at is not None and user.sub_expires_at > now)
-    days_left = max(0, (user.sub_expires_at - now).days) if is_active else 0
+    exp_iso, rem_sec, days_left = _expiry_meta(user.sub_expires_at, now)
+    is_active = (not user.is_blocked) and (rem_sec > 0)
     return {
         "rider_id": user.id,
         "name": user.name,
@@ -293,7 +302,9 @@ def _build_auth_response(user: RiderUser) -> dict:
         "city": user.city,
         "is_blocked": user.is_blocked,
         "subscription_active": is_active,
-        "days_left": days_left,
+        "days_left": days_left if is_active else 0,
+        "subscription_expires_at": exp_iso,
+        "remaining_seconds": rem_sec if not user.is_blocked else 0,
         "orders_picked": user.orders_picked or 0,
         "plan_tier": user.plan_tier or "Normal",
         "photo_base64": user.photo_base64 or "",
@@ -353,13 +364,15 @@ def rider_status(phone: str, device_id: str = "", db: Session = Depends(get_db))
         raise HTTPException(status_code=404, detail="Rider not found")
     device_mismatch = bool(user.device_id and device_id and user.device_id != device_id)
     now = datetime.utcnow()
-    is_active = (not user.is_blocked) and (not device_mismatch) and (user.sub_expires_at is not None and user.sub_expires_at > now)
-    days_left = max(0, (user.sub_expires_at - now).days) if is_active else 0
+    exp_iso, rem_sec, days_left = _expiry_meta(user.sub_expires_at, now)
+    is_active = (not user.is_blocked) and (not device_mismatch) and (rem_sec > 0)
     return {
         "subscription_active": is_active,
         "is_blocked": user.is_blocked,
         "device_mismatch": device_mismatch,
-        "days_left": days_left,
+        "days_left": days_left if is_active else 0,
+        "subscription_expires_at": exp_iso,
+        "remaining_seconds": rem_sec if (not user.is_blocked and not device_mismatch) else 0,
         "plan_tier": user.plan_tier or "Normal",
         "photo_base64": user.photo_base64 or "",
         "maintenance_mode": cfg.maintenance_mode,
@@ -525,8 +538,8 @@ def admin_overview(db: Session = Depends(get_db), _: None = Depends(verify_admin
     active_count = 0
     total_orders = 0
     for r in riders:
-        is_active = (not r.is_blocked) and (r.sub_expires_at is not None and r.sub_expires_at > now)
-        days_left = max(0, (r.sub_expires_at - now).days) if (r.sub_expires_at and r.sub_expires_at > now) else 0
+        exp_iso, rem_sec, days_left = _expiry_meta(r.sub_expires_at, now)
+        is_active = (not r.is_blocked) and (rem_sec > 0)
         if is_active:
             active_count += 1
         orders = r.orders_picked or 0
@@ -550,8 +563,10 @@ def admin_overview(db: Session = Depends(get_db), _: None = Depends(verify_admin
             "plan_status": plan_status,
             "plan_tier": r.plan_tier or "Normal",
             "photo_base64": r.photo_base64 or "",
-            "days_left": days_left,
-            "expires_at": r.sub_expires_at.strftime("%Y-%m-%d") if r.sub_expires_at else "N/A",
+            "days_left": days_left if is_active else 0,
+            "subscription_expires_at": exp_iso,
+            "remaining_seconds": rem_sec if not r.is_blocked else 0,
+            "expires_at": r.sub_expires_at.strftime("%Y-%m-%d %H:%M") if r.sub_expires_at else "N/A",
             "orders_picked": orders,
         })
     return {
@@ -742,8 +757,14 @@ def redeem_activation_key(payload: RedeemKeyReq, db: Session = Depends(get_db)):
     ak.used_by_phone = phone
     ak.used_at = now
     db.commit()
-    days_left = max(0, (user.sub_expires_at - now).days)
-    return {"status": "redeemed", "days_added": ak.days, "days_left": days_left}
+    exp_iso, rem_sec, days_left = _expiry_meta(user.sub_expires_at, now)
+    return {
+        "status": "redeemed",
+        "days_added": ak.days,
+        "days_left": days_left,
+        "subscription_expires_at": exp_iso,
+        "remaining_seconds": rem_sec,
+    }
 
 
 @app.post("/api/admin/approve-payment/{payment_id}")

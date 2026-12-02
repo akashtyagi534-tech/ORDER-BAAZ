@@ -18,6 +18,26 @@ const int appBuild = int.fromEnvironment('APP_BUILD', defaultValue: 1);
 const String adminPass = 'OrderBaaz@2026';
 const String githubReleasesApi = 'https://api.github.com/repos/akashtyagi534-tech/ORDER-BAAZ/releases/latest';
 
+String formatCountdown(int totalSeconds) {
+  if (totalSeconds <= 0) return '0d 00h 00m 00s';
+  final d = totalSeconds ~/ 86400;
+  final h = (totalSeconds % 86400) ~/ 3600;
+  final m = (totalSeconds % 3600) ~/ 60;
+  final s = totalSeconds % 60;
+  return '${d}d ${h.toString().padLeft(2, '0')}h ${m.toString().padLeft(2, '0')}m ${s.toString().padLeft(2, '0')}s';
+}
+
+String formatShortCountdown(int totalSeconds) {
+  if (totalSeconds <= 0) return 'Expired';
+  final d = totalSeconds ~/ 86400;
+  final h = (totalSeconds % 86400) ~/ 3600;
+  final m = (totalSeconds % 3600) ~/ 60;
+  if (d > 0) return '${d}d ${h}h left';
+  if (h > 0) return '${h}h ${m}m left';
+  if (m > 0) return '${m}m ${totalSeconds % 60}s left';
+  return '${totalSeconds}s left';
+}
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const OrderBaazApp());
@@ -156,6 +176,9 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
   bool _subActive = false;
   bool _deviceMismatch = false;
   int _daysLeft = 0;
+  DateTime? _expiresAtUtc;
+  int _remainingSeconds = 0;
+  Timer? _countdownTimer;
   String _planTier = 'Normal';
   String _photoB64 = '';
   bool _maintenanceMode = false;
@@ -221,6 +244,42 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
     _initSession();
     WidgetsBinding.instance.addPostFrameCallback((_) => AppUpdater.checkForUpdate(context));
     _syncTimer = Timer.periodic(const Duration(seconds: 6), (_) => _heartbeatTick());
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) => _tickCountdown());
+  }
+
+  void _syncExpiry(dynamic isoVal, dynamic remSecsVal) {
+    DateTime? parsed;
+    if (isoVal != null && isoVal.toString().isNotEmpty) {
+      parsed = DateTime.tryParse(isoVal.toString())?.toUtc();
+    }
+    final rem = (remSecsVal is num) ? remSecsVal.toInt() : 0;
+    parsed ??= rem > 0 ? DateTime.now().toUtc().add(Duration(seconds: rem)) : null;
+    _expiresAtUtc = parsed;
+    if (parsed != null) {
+      final diff = parsed.difference(DateTime.now().toUtc()).inSeconds;
+      _remainingSeconds = diff > 0 ? diff : 0;
+    } else {
+      _remainingSeconds = rem > 0 ? rem : 0;
+    }
+  }
+
+  void _tickCountdown() {
+    if (!mounted || _expiresAtUtc == null) return;
+    final diff = _expiresAtUtc!.difference(DateTime.now().toUtc()).inSeconds;
+    if (diff <= 0) {
+      if (_subActive || _remainingSeconds > 0) {
+        setState(() {
+          _remainingSeconds = 0;
+          _subActive = false;
+          _engineRunning = false;
+        });
+        _saveRulesToPrefs();
+        _addLog('Plan Expired — Renew Now');
+        _snack('Plan Expired — Renew Now');
+      }
+    } else {
+      setState(() => _remainingSeconds = diff);
+    }
   }
 
   Future<void> _initTts() async {
@@ -240,6 +299,7 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _syncTimer?.cancel();
+    _countdownTimer?.cancel();
     super.dispose();
   }
 
@@ -400,6 +460,7 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
             _subActive = d['subscription_active'] ?? false;
             _deviceMismatch = d['device_mismatch'] ?? false;
             _daysLeft = d['days_left'] ?? 0;
+            _syncExpiry(d['subscription_expires_at'], d['remaining_seconds']);
             _planTier = d['plan_tier'] ?? 'Normal';
             if ((d['photo_base64'] ?? '').toString().isNotEmpty) {
               _photoB64 = d['photo_base64'];
@@ -478,6 +539,7 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
           _name = d['name'];
           _subActive = d['subscription_active'] ?? false;
           _daysLeft = d['days_left'] ?? 0;
+          _syncExpiry(d['subscription_expires_at'], d['remaining_seconds']);
           _planTier = d['plan_tier'] ?? 'Normal';
           _photoB64 = d['photo_base64'] ?? '';
         });
@@ -517,6 +579,11 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
       if (res.statusCode == 200) {
         final d = jsonDecode(res.body);
         _keyCtrl.clear();
+        setState(() {
+          _subActive = true;
+          _daysLeft = d['days_left'] ?? _daysLeft;
+          _syncExpiry(d['subscription_expires_at'], d['remaining_seconds']);
+        });
         _snack('Key Redeemed! +${d['days_added']} Days Activated');
         await _refreshStatus();
       } else {
@@ -1303,6 +1370,37 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
             ],
           ),
         ),
+        const SizedBox(height: 10),
+        Builder(builder: (_) {
+          final isLow = _remainingSeconds < 86400;
+          final isExp = _remainingSeconds <= 0;
+          final bg = isExp ? const Color(0xFFFEF2F2) : (isLow ? const Color(0xFFFFFBEB) : const Color(0xFFEFF6FF));
+          final br = isExp ? const Color(0xFFFCA5A5) : (isLow ? const Color(0xFFFCD34D) : const Color(0xFF93C5FD));
+          final fg = isExp ? const Color(0xFFDC2626) : (isLow ? const Color(0xFFD97706) : const Color(0xFF1D4ED8));
+          return InkWell(
+            onTap: isExp ? _openAllPlansSheet : () => setState(() => _tabIndex = 3),
+            borderRadius: BorderRadius.circular(14),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(14), border: Border.all(color: br, width: 1.3)),
+              child: Row(
+                children: [
+                  Icon(isExp ? Icons.lock_clock : Icons.hourglass_bottom_rounded, color: fg, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      isExp
+                          ? 'Plan Expired — Renew Now'
+                          : '⏳ Plan Ends In: ${formatCountdown(_remainingSeconds)}',
+                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: fg, fontFamily: isExp ? null : 'monospace'),
+                    ),
+                  ),
+                  Text(isExp ? 'RENEW' : _planTier.toUpperCase(), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: fg)),
+                ],
+              ),
+            ),
+          );
+        }),
         const SizedBox(height: 12),
 
         // SERVICE & CONTROL CARDS
@@ -1745,9 +1843,48 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
                     ),
                     Text('$_phone • $_city • $_vehicle', style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12)),
                     const SizedBox(height: 4),
-                    Text('Plan Active: $_daysLeft Days Left', style: const TextStyle(color: Color(0xFF4ADE80), fontWeight: FontWeight.bold, fontSize: 12)),
+                    Text(
+                      _remainingSeconds > 0 ? '⏳ ${formatCountdown(_remainingSeconds)}' : 'Plan Expired — Renew Now',
+                      style: TextStyle(
+                        color: _remainingSeconds > 86400 ? const Color(0xFF4ADE80) : (_remainingSeconds > 0 ? const Color(0xFFFBBF24) : const Color(0xFFF87171)),
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
+                        fontFamily: _remainingSeconds > 0 ? 'monospace' : null,
+                      ),
+                    ),
                   ],
                 ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
+          child: Row(
+            children: [
+              const CircleAvatar(backgroundColor: Color(0xFFEFF6FF), child: Icon(Icons.timer_outlined, color: Color(0xFF2563EB))),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _remainingSeconds > 0 ? formatCountdown(_remainingSeconds) : 'EXPIRED',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, fontFamily: 'monospace', color: _remainingSeconds > 0 ? const Color(0xFF0F172A) : const Color(0xFFDC2626)),
+                    ),
+                    Text(
+                      _expiresAtUtc != null ? 'Expires: ${_expiresAtUtc!.toLocal().toString().substring(0, 16)}' : 'No active expiry',
+                      style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                    ),
+                  ],
+                ),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8)),
+                onPressed: _openAllPlansSheet,
+                child: const Text('Renew / Extend', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
               ),
             ],
           ),
@@ -1872,12 +2009,22 @@ class _AdminShellState extends State<AdminShell> {
   final _customKeyDaysCtrl = TextEditingController(text: '30');
 
   Map<String, String> get _headers => {'Content-Type': 'application/json', 'x-admin-secret': adminPass};
+  Timer? _countdownTimer;
 
   @override
   void initState() {
     super.initState();
     _loadAll();
     WidgetsBinding.instance.addPostFrameCallback((_) => AppUpdater.checkForUpdate(context));
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _riders.isNotEmpty) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _countdownTimer?.cancel();
+    super.dispose();
   }
 
   void _snack(String msg) {
@@ -2306,6 +2453,17 @@ class _AdminShellState extends State<AdminShell> {
                         final isVip = tier == 'VIP';
                         final photoB64 = (r['photo_base64'] ?? '').toString();
                         final initial = (r['name'] ?? 'R').toString().isNotEmpty ? (r['name'] ?? 'R').toString()[0].toUpperCase() : 'R';
+                        final expIso = (r['subscription_expires_at'] ?? '').toString();
+                        final expDt = expIso.isNotEmpty ? DateTime.tryParse(expIso)?.toUtc() : null;
+                        int remSecs = (r['remaining_seconds'] is num) ? (r['remaining_seconds'] as num).toInt() : 0;
+                        if (expDt != null) {
+                          final d = expDt.difference(DateTime.now().toUtc()).inSeconds;
+                          remSecs = d > 0 ? d : 0;
+                        }
+                        final remLabel = (isBlocked || remSecs <= 0) ? 'Expired' : formatShortCountdown(remSecs);
+                        final remColor = (isBlocked || remSecs <= 0)
+                            ? const Color(0xFFDC2626)
+                            : (remSecs < 86400 ? const Color(0xFFEA580C) : const Color(0xFF059669));
                         return Card(
                           color: Colors.white,
                           surfaceTintColor: Colors.white,
@@ -2334,8 +2492,8 @@ class _AdminShellState extends State<AdminShell> {
                                           Text('#${r['id']} • ${r['name']} (${r['phone']})', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Color(0xFF0F172A))),
                                           const SizedBox(height: 2),
                                           Text(
-                                            'Days: ${r['days_left']} | Expiry: ${r['expires_at']} | Orders: ${r['orders_picked'] ?? 0}',
-                                            style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
+                                            '$remLabel • Expiry: ${r['expires_at']} • Orders: ${r['orders_picked'] ?? 0}',
+                                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: remColor),
                                           ),
                                         ],
                                       ),
