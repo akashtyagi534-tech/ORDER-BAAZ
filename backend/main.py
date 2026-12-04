@@ -537,19 +537,24 @@ async def nearby_stores(lat: float, lng: float, platform: str = "all", db: Sessi
     stores = []
     if api_key:
         query_map = {
+            "ola": "railway station airport metro hub market",
+            "uber": "airport business park railway station mall",
+            "rapido": "metro station college market bus stand",
+            "shadowfax": "courier hub dark store market",
+            "porter": "transport market wholesale industrial hub",
             "blinkit": "Blinkit store",
             "zepto": "Zepto dark store",
             "instamart": "Swiggy Instamart store",
             "bigbasket": "BigBasket hub store",
             "zomato": "popular restaurant",
             "swiggy": "restaurant delivery hub",
-            "all": "Blinkit Zepto BigBasket supermarket restaurant",
+            "all": "metro station railway hub Blinkit Zepto restaurant market",
         }
         q = query_map.get(platform.lower(), query_map["all"])
         url = "https://maps.googleapis.com/maps/api/place/textsearch/json"
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
-                r = await client.get(url, params={"query": q, "location": f"{lat},{lng}", "radius": 3500, "key": api_key})
+                r = await client.get(url, params={"query": q, "location": f"{lat},{lng}", "radius": 3000, "key": api_key})
                 data = r.json()
                 if data.get("status") not in ("OK", "ZERO_RESULTS"):
                     log_err("GOOGLE_MAPS_API_KEY", f"{data.get('status')}: {data.get('error_message', 'Key error')}")
@@ -557,10 +562,12 @@ async def nearby_stores(lat: float, lng: float, platform: str = "all", db: Sessi
                     loc = item["geometry"]["location"]
                     p_lat, p_lng = build_priority_pin(loc["lat"], loc["lng"], i)
                     dist_m = int(math.hypot((loc["lat"] - lat) * 111320, (loc["lng"] - lng) * 111320 * math.cos(math.radians(lat))))
-                    hot_hits = sum(1 for h in recent_pings if math.hypot((h["lat"] - loc["lat"]) * 111320, (h["lng"] - loc["lng"]) * 111320) < 400)
+                    if dist_m > 3000:
+                        continue
+                    hot_hits = sum(1 for h in recent_pings if math.hypot((h["lat"] - loc["lat"]) * 111320, (h["lng"] - loc["lng"]) * 111320) < 3000)
                     stores.append({
                         "name": item.get("name"),
-                        "address": item.get("formatted_address", "Nearby Zone"),
+                        "address": item.get("formatted_address", "Nearby 3km Zone"),
                         "store_lat": loc["lat"],
                         "store_lng": loc["lng"],
                         "priority_pin_lat": p_lat,
@@ -569,7 +576,7 @@ async def nearby_stores(lat: float, lng: float, platform: str = "all", db: Sessi
                         "eta_min": max(1, round(dist_m / 350)),
                         "traffic": "CLEAR",
                         "is_hotspot": hot_hits > 0 or i == 0,
-                        "surge_bonus": "+₹20 SURGE" if (hot_hits >= 2 or i == 0) else "ACTIVE",
+                        "surge_bonus": "+₹25 SURGE" if (hot_hits >= 2 or i == 0) else "HIGH DEMAND",
                         "live_orders_20m": hot_hits + (4 if i == 0 else 1),
                         "priority_score": max(90, 99 - i * 2),
                     })
@@ -578,10 +585,11 @@ async def nearby_stores(lat: float, lng: float, platform: str = "all", db: Sessi
 
     if not stores:
         presets = [
-            ("Blinkit / Instamart Dark Store Hub", 0.0018, 0.0014, 6, "+₹20 SURGE"),
-            ("BigBasket Express Dispatch Center", -0.0021, 0.0019, 4, "+₹15 SURGE"),
-            ("Zomato / Swiggy High-Order Food Cluster", 0.0012, -0.0022, 7, "+₹25 RAIN SURGE"),
-            ("Zepto 10-Min Micro Warehouse", -0.0015, -0.0016, 3, "ACTIVE"),
+            ("Ola / Uber Peak Cab & Auto Zone (1.2km)", 0.0085, 0.0062, 8, "+₹30 SURGE"),
+            ("Rapido Metro & Transit Feeder Hub (1.6km)", -0.0110, 0.0085, 6, "+₹20 SURGE"),
+            ("Blinkit / Zepto 3-km Quick Hub (0.9km)", 0.0055, -0.0060, 7, "+₹20 SURGE"),
+            ("Zomato / Swiggy / Shadowfax Cluster (1.9km)", -0.0135, -0.0095, 5, "HIGH DEMAND"),
+            ("Porter Commercial Load Hub (2.4km)", 0.0165, -0.0125, 4, "ACTIVE"),
         ]
         for i, (label, dlat, dlng, hits, surge) in enumerate(presets):
             s_lat, s_lng = round(lat + dlat, 6), round(lng + dlng, 6)

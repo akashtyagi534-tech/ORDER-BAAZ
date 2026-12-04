@@ -196,20 +196,44 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
   List<dynamic> _plans = [];
 
   bool _accessibilityGranted = false;
+  bool _accessibilitySheetOpen = false;
   bool _notifWakeGranted = false;
   bool _overlayGranted = false;
   bool _batteryExempt = false;
   bool _engineRunning = true;
   bool _keepScreenOn = true;
   bool _autoBringForeground = true;
+  bool _olaTurboMode = false;
+  bool _clashGuardEnabled = true;
+  bool _clashGuardPaused = false;
 
-  String _selectedPlatform = 'zomato';
-  int _reactionMs = 165;
+  String _selectedPlatform = 'ola';
+  int _reactionMs = 45;
   int _todayOrders = 0;
   int _todayEarnings = 0;
+  int _olaCount = 0;
+  int _uberCount = 0;
+  int _rapidoCount = 0;
+  int _deliveryCount = 0;
   int _minFare = 50;
   double _pickupRangeKm = 3.0;
   double _dropRangeKm = 15.0;
+
+  DateTime _lastActivityUtc = DateTime.now().toUtc();
+  bool _idleHotspotAlert = false;
+  bool _idleAlertSpoken = false;
+
+  final Map<String, bool> _appToggles = {
+    'ola': true,
+    'uber': true,
+    'rapido': true,
+    'blinkit': true,
+    'zepto': true,
+    'shadowfax': true,
+    'zomato': true,
+    'swiggy': true,
+    'porter': true,
+  };
 
   bool _minFareFilter = true;
   bool _pickupRangeLimit = true;
@@ -235,10 +259,15 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
   String _selectedPlanId = 'plan_30';
 
   final Map<String, String> _packages = {
-    'zomato': 'com.application.zomato.partner',
-    'swiggy': 'in.swiggy.deliveryapp',
+    'ola': 'com.olacabs.oladriver',
+    'uber': 'com.ubercab.driver',
+    'rapido': 'com.rapido.rider',
     'blinkit': 'com.grofers.partner',
     'zepto': 'com.zeptorider.app',
+    'shadowfax': 'in.shadowfax.gandalf',
+    'zomato': 'com.application.zomato.partner',
+    'swiggy': 'in.swiggy.deliveryapp',
+    'porter': 'com.theporter.android.driverapp',
     'instamart': 'in.swiggy.deliveryapp',
   };
 
@@ -319,7 +348,9 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
 
   void _snack(String msg) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(content: Text(msg)));
   }
 
   Future<void> _initSession() async {
@@ -343,9 +374,19 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
     _vehicle = prefs.getString('rider_vehicle') ?? '2 Wheeler';
     _minFare = prefs.getInt('min_price') ?? 50;
     _pickupRangeKm = prefs.getDouble('pickup_range_km') ?? 3.0;
-    _dropRangeKm = prefs.getDouble('drop_range_km') ?? 15.0;
-    _reactionMs = prefs.getInt('reaction_delay_ms') ?? 165;
+    _dropRangeKm = prefs.getDouble('drop_range_km') ?? (prefs.getInt('max_distance_km')?.toDouble() ?? 15.0);
+    _reactionMs = prefs.getInt('reaction_delay_ms') ?? 45;
     _homeArea = prefs.getString('home_area') ?? 'Home Zone';
+    _olaTurboMode = prefs.getBool('ola_turbo_mode') ?? false;
+    _clashGuardEnabled = prefs.getBool('clash_guard_enabled') ?? true;
+    _clashGuardPaused = prefs.getBool('clash_guard_paused') ?? false;
+    _engineRunning = prefs.getBool('auto_pick_enabled') ?? true;
+    _minFareFilter = (prefs.getString('filter_mode') ?? 'min') != 'all';
+    _dropRangeLimit = prefs.getBool('drop_range_limit') ?? true;
+    for (final k in _appToggles.keys.toList()) {
+      _appToggles[k] = prefs.getBool('toggle_$k') ?? true;
+    }
+    await _saveRulesToPrefs();
 
     if (mounted) setState(() => _splashStep = 1);
     await _checkPermissionsAndLogs();
@@ -379,19 +420,28 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
       final prefs = await SharedPreferences.getInstance();
       await prefs.reload();
 
+      if (accOk && !_accessibilityGranted && _accessibilitySheetOpen && mounted) {
+        _accessibilitySheetOpen = false;
+        Navigator.of(context).pop();
+        _snack('Accessibility Service ACTIVE! Sub-100ms Turbo unlocked.');
+      }
+
       final ts = prefs.getInt('last_picked_ts') ?? 0;
       final amt = prefs.getInt('last_picked_amount') ?? 0;
       final appName = prefs.getString('last_picked_app') ?? 'Delivery';
 
       if (ts > _lastAnnouncedTs && ts > 0) {
         _lastAnnouncedTs = ts;
+        _lastActivityUtc = DateTime.now().toUtc();
+        _idleHotspotAlert = false;
+        _idleAlertSpoken = false;
         _orderHistory.insert(0, {
           'app': appName,
           'amount': '₹$amt',
           'time': TimeOfDay.now().format(context),
           'status': 'Auto-Accepted',
         });
-        _addLog('Auto-accepted $appName order (₹$amt)');
+        _addLog('Auto-accepted $appName trip/order (₹$amt)');
         await _tts.speak('$appName ka $amt rupaye ka order auto pick ho gaya hai');
         if (_pinnedStore != null) {
           http.post(
@@ -409,13 +459,39 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
         }
       }
 
+      final idleSec = DateTime.now().toUtc().difference(_lastActivityUtc).inSeconds;
+      final shouldAlertIdle = _engineRunning && !_clashGuardPaused && _subActive && idleSec >= 600;
+      if (shouldAlertIdle && !_idleAlertSpoken) {
+        _idleAlertSpoken = true;
+        _loadNearbyStores(platform: _olaTurboMode ? 'ola' : _selectedPlatform);
+        _tts.speak('10 minute se koi booking nahi mili. Sabse tez 3 kilometer hotspot ki taraf jayein');
+      }
+
+      final cOla = prefs.getInt('count_ola') ?? 0;
+      final cUber = prefs.getInt('count_uber') ?? 0;
+      final cRapido = prefs.getInt('count_rapido') ?? 0;
+      final cDelivery = (prefs.getInt('count_blinkit') ?? 0) +
+          (prefs.getInt('count_zepto') ?? 0) +
+          (prefs.getInt('count_shadowfax') ?? 0) +
+          (prefs.getInt('count_zomato') ?? 0) +
+          (prefs.getInt('count_swiggy') ?? 0) +
+          (prefs.getInt('count_porter') ?? 0) +
+          (prefs.getInt('count_bigbasket') ?? 0);
+
       if (mounted) {
         setState(() {
           _accessibilityGranted = accOk;
           _notifWakeGranted = notifOk;
           _overlayGranted = ovOk;
+          _clashGuardPaused = prefs.getBool('clash_guard_paused') ?? false;
+          _engineRunning = prefs.getBool('auto_pick_enabled') ?? _engineRunning;
           _todayEarnings = prefs.getInt('today_earnings') ?? 0;
           _todayOrders = prefs.getInt('today_orders') ?? 0;
+          _olaCount = cOla;
+          _uberCount = cUber;
+          _rapidoCount = cRapido;
+          _deliveryCount = cDelivery;
+          _idleHotspotAlert = shouldAlertIdle;
         });
       }
     } catch (_) {}
@@ -425,21 +501,27 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('auto_pick_enabled', _engineRunning);
     await prefs.setBool('auto_bring_foreground', _autoBringForeground);
+    await prefs.setBool('ola_turbo_mode', _olaTurboMode);
+    await prefs.setBool('clash_guard_enabled', _clashGuardEnabled);
+    await prefs.setBool('clash_guard_paused', _clashGuardPaused);
+    await prefs.setBool('drop_range_limit', _dropRangeLimit);
     await prefs.setString('filter_mode', _minFareFilter ? 'min' : 'all');
     await prefs.setInt('min_price', _minFare);
+    await prefs.setInt('max_distance_km', _dropRangeKm.round());
     await prefs.setInt('reaction_delay_ms', _reactionMs);
     await prefs.setDouble('pickup_range_km', _pickupRangeKm);
     await prefs.setDouble('drop_range_km', _dropRangeKm);
     await prefs.setBool('go_home_filter', _goHomeFilter);
     await prefs.setString('home_area', _homeArea);
-    await prefs.setBool('toggle_zomato', true);
-    await prefs.setBool('toggle_swiggy', true);
-    await prefs.setBool('toggle_blinkit', true);
-    await prefs.setBool('toggle_zepto', true);
-    await prefs.setBool('toggle_instamart', true);
+    for (final entry in _appToggles.entries) {
+      await prefs.setBool('toggle_${entry.key}', entry.value);
+    }
+    await prefs.setBool('toggle_instamart', _appToggles['swiggy'] ?? true);
+    await prefs.setBool('toggle_bigbasket', true);
     try {
       await platformChannel.invokeMethod('setKeepScreenOn', {'enabled': _engineRunning && _keepScreenOn});
       await platformChannel.invokeMethod(_engineRunning ? 'startKeepAlive' : 'stopKeepAlive');
+      await platformChannel.invokeMethod('refreshFloatingCapsule');
     } catch (_) {}
   }
 
@@ -866,6 +948,7 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
   }
 
   void _showAccessibilityHelperSheet() {
+    _accessibilitySheetOpen = true;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -974,7 +1057,7 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
           ),
         ),
       ),
-    );
+    ).whenComplete(() => _accessibilitySheetOpen = false);
   }
 
   Future<void> _runSessionInstaller() async {
@@ -1161,13 +1244,13 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
                 const SizedBox(height: 12),
                 Row(
                   children: [
-                    speedChip('VIP First', 45, const Color(0xFFD97706), vipOnly: true),
+                    speedChip('VIP First', 35, const Color(0xFFD97706), vipOnly: true),
                     const SizedBox(width: 6),
-                    speedChip('Turbo', 165, const Color(0xFFF97316)),
+                    speedChip('Sub-100 Turbo', 45, const Color(0xFFF97316)),
                     const SizedBox(width: 6),
-                    speedChip('Balanced', 260, const Color(0xFF2563EB)),
+                    speedChip('Balanced', 165, const Color(0xFF2563EB)),
                     const SizedBox(width: 6),
-                    speedChip('Natural', 420, const Color(0xFF10B981)),
+                    speedChip('Natural', 320, const Color(0xFF10B981)),
                   ],
                 ),
                 const SizedBox(height: 14),
@@ -1265,33 +1348,71 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
     );
   }
 
-  Widget _platformLogoTile(String id, Color bg, Color border, Widget glyph) {
+  Widget _platformLogoTile(String id, String label, Color bg, Color border, Widget glyph) {
     final selected = _selectedPlatform == id;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () {
-          setState(() => _selectedPlatform = id);
-          _loadNearbyStores(platform: id);
-        },
-        onDoubleTap: () => platformChannel.invokeMethod('launchApp', {'package': _packages[id]}),
+    final enabled = _olaTurboMode ? (id == 'ola') : (_appToggles[id] ?? true);
+    return GestureDetector(
+      onTap: () {
+        final wasSelected = _selectedPlatform == id;
+        setState(() {
+          _selectedPlatform = id;
+          if (_olaTurboMode && id != 'ola') {
+            _olaTurboMode = false;
+          }
+          if (!enabled) {
+            _appToggles[id] = true;
+          } else if (wasSelected) {
+            _appToggles[id] = false;
+          }
+        });
+        _saveRulesToPrefs();
+        _loadNearbyStores(platform: id);
+      },
+      onDoubleTap: () => platformChannel.invokeMethod('launchApp', {'package': _packages[id]}),
+      child: Opacity(
+        opacity: enabled ? 1.0 : 0.45,
         child: Container(
-          height: 60,
-          margin: const EdgeInsets.symmetric(horizontal: 4),
+          width: 72,
+          margin: const EdgeInsets.only(right: 8),
+          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: selected ? border : const Color(0xFFE2E8F0), width: selected ? 2.5 : 1.2),
+            border: Border.all(color: selected ? border : (enabled ? const Color(0xFFE2E8F0) : const Color(0xFFCBD5E1)), width: selected ? 2.2 : 1.2),
             boxShadow: [
-              BoxShadow(color: (selected ? border : Colors.black).withValues(alpha: selected ? 0.18 : 0.04), blurRadius: 8, offset: const Offset(0, 3)),
+              BoxShadow(color: (selected ? border : Colors.black).withValues(alpha: selected ? 0.16 : 0.04), blurRadius: 8, offset: const Offset(0, 3)),
             ],
           ),
-          child: Center(
-            child: Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(11)),
-              child: Center(child: glyph),
-            ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(10)),
+                    child: Center(child: glyph),
+                  ),
+                  Positioned(
+                    right: -3,
+                    top: -3,
+                    child: Container(
+                      width: 11,
+                      height: 11,
+                      decoration: BoxDecoration(
+                        color: enabled ? const Color(0xFF10B981) : const Color(0xFF94A3B8),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 1.5),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(label, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)), overflow: TextOverflow.ellipsis),
+            ],
           ),
         ),
       ),
@@ -2237,15 +2358,200 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
         ),
         const SizedBox(height: 12),
 
-        // 5 COLORFUL PLATFORM LOGO SELECTOR TILES
-        Row(
-          children: [
-            _platformLogoTile('zomato', const Color(0xFFE23744), const Color(0xFFE23744), const Text('Z', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 22))),
-            _platformLogoTile('swiggy', const Color(0xFFFC8019), const Color(0xFFFC8019), const Text('S', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 22))),
-            _platformLogoTile('blinkit', const Color(0xFFF8CB46), const Color(0xFFEAB308), const Text('blinkit', style: TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w900, fontSize: 10))),
-            _platformLogoTile('zepto', const Color(0xFF4C1D95), const Color(0xFF7C3AED), const Text('Z', style: TextStyle(color: Color(0xFFF97316), fontWeight: FontWeight.w900, fontSize: 22))),
-            _platformLogoTile('instamart', const Color(0xFFF43F5E), const Color(0xFFEC4899), const Icon(Icons.shopping_basket_rounded, color: Colors.white, size: 22)),
-          ],
+        if (_clashGuardPaused) ...[
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFFBEB),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFF59E0B), width: 1.5),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.pause_circle_filled, color: Color(0xFFD97706), size: 28),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Multi-App Clash Guard: PAUSED', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: Color(0xFF92400E))),
+                      Text('Ride/order auto-accepted! Paused to avoid double-booking.', style: TextStyle(fontSize: 11, color: Color(0xFF78350F))),
+                    ],
+                  ),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8)),
+                  onPressed: () async {
+                    setState(() {
+                      _clashGuardPaused = false;
+                      _engineRunning = true;
+                      _lastActivityUtc = DateTime.now().toUtc();
+                      _idleHotspotAlert = false;
+                    });
+                    await _saveRulesToPrefs();
+                    _snack('Resumed searching across enabled apps!');
+                  },
+                  child: const Text('Resume', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+
+        if (_idleHotspotAlert && _stores.isNotEmpty) ...[
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEFF6FF),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFF60A5FA), width: 1.4),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.radar, color: Color(0xFF2563EB), size: 24),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('3-km High-Demand Hotspot Alert (>10m Idle)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Color(0xFF1E3A8A))),
+                      Text('${_stores.first['name']} • ${_stores.first['distance_m']}m', style: const TextStyle(fontSize: 11, color: Color(0xFF1D4ED8)), overflow: TextOverflow.ellipsis),
+                    ],
+                  ),
+                ),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8)),
+                  onPressed: () => _activatePriorityPin(_stores.first),
+                  icon: const Icon(Icons.navigation, size: 14),
+                  label: const Text('Maps', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11)),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+
+        // PERSONAL OLA TURBO MODE & ALL-APPS PARALLEL SWITCH
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: _olaTurboMode ? const Color(0xFFECFDF5) : Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: _olaTurboMode ? const Color(0xFF10B981) : const Color(0xFFE2E8F0), width: 1.4),
+          ),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(7),
+                    decoration: BoxDecoration(color: _olaTurboMode ? const Color(0xFF10B981) : const Color(0xFF0F172A), borderRadius: BorderRadius.circular(10)),
+                    child: const Icon(Icons.flash_on, color: Color(0xFFD9F99D), size: 18),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(_olaTurboMode ? 'Ola Turbo Mode (Exclusive ON)' : 'All-Apps Parallel Mode ON', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: Color(0xFF0F172A))),
+                        Text(
+                          _olaTurboMode ? 'Prioritizing Ola exclusively • Sub-100ms Catch' : 'Scanning Ola, Uber, Rapido & Delivery together',
+                          style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Switch(
+                    value: _olaTurboMode,
+                    activeThumbColor: const Color(0xFF10B981),
+                    onChanged: (v) async {
+                      setState(() {
+                        _olaTurboMode = v;
+                        if (v) _selectedPlatform = 'ola';
+                      });
+                      await _saveRulesToPrefs();
+                      _snack(v ? 'Ola Turbo Mode ON (Exclusive Priority)' : 'All-Apps Parallel Mode Restored');
+                    },
+                  ),
+                ],
+              ),
+              const Divider(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Expanded(
+                    child: Text('🛡️ Multi-App Clash Guard (Auto-Pause on Accept)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                  ),
+                  SizedBox(
+                    height: 28,
+                    child: Switch(
+                      value: _clashGuardEnabled,
+                      activeThumbColor: const Color(0xFF2563EB),
+                      onChanged: (v) {
+                        setState(() => _clashGuardEnabled = v);
+                        _saveRulesToPrefs();
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // MULTI-APP PLATFORM LOGO TILES (OLA, UBER, RAPIDO + DELIVERY)
+        SizedBox(
+          height: 68,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: [
+              _platformLogoTile('ola', 'Ola', const Color(0xFF111827), const Color(0xFF84CC16), const Text('OLA', style: TextStyle(color: Color(0xFFA3E635), fontWeight: FontWeight.w900, fontSize: 12))),
+              _platformLogoTile('uber', 'Uber', const Color(0xFF000000), const Color(0xFF334155), const Text('Uber', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 11))),
+              _platformLogoTile('rapido', 'Rapido', const Color(0xFFFACC15), const Color(0xFFEAB308), const Text('Rapido', style: TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w900, fontSize: 10))),
+              _platformLogoTile('blinkit', 'Blinkit', const Color(0xFFF8CB46), const Color(0xFFEAB308), const Text('blinkit', style: TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w900, fontSize: 9))),
+              _platformLogoTile('zepto', 'Zepto', const Color(0xFF4C1D95), const Color(0xFF7C3AED), const Text('Z', style: TextStyle(color: Color(0xFFF97316), fontWeight: FontWeight.w900, fontSize: 18))),
+              _platformLogoTile('shadowfax', 'Shadowfax', const Color(0xFF0F766E), const Color(0xFF14B8A6), const Text('SFX', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 11))),
+              _platformLogoTile('zomato', 'Zomato', const Color(0xFFE23744), const Color(0xFFE23744), const Text('Z', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 18))),
+              _platformLogoTile('swiggy', 'Swiggy', const Color(0xFFFC8019), const Color(0xFFFC8019), const Text('S', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 18))),
+              _platformLogoTile('porter', 'Porter', const Color(0xFF1D4ED8), const Color(0xFF3B82F6), const Text('P', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 18))),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // TODAY'S SHIFT SUMMARY CARD
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0F172A),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text("Today's Shift Summary", style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14)),
+                  Text('$_todayOrders Accepted • ₹$_todayEarnings', style: const TextStyle(color: Color(0xFF34D399), fontWeight: FontWeight.w900, fontSize: 13)),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  _shiftPill('Ola', _olaCount, const Color(0xFFA3E635)),
+                  const SizedBox(width: 6),
+                  _shiftPill('Uber', _uberCount, const Color(0xFF93C5FD)),
+                  const SizedBox(width: 6),
+                  _shiftPill('Rapido', _rapidoCount, const Color(0xFFFACC15)),
+                  const SizedBox(width: 6),
+                  _shiftPill('Delivery', _deliveryCount, const Color(0xFFF97316)),
+                ],
+              ),
+            ],
+          ),
         ),
         const SizedBox(height: 12),
 
@@ -2331,6 +2637,31 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
                 ],
               ),
               const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('Minimum Payout: ₹$_minFare', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
+                  Text('Max Distance: ${_dropRangeKm.round()} km', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF2563EB))),
+                ],
+              ),
+              Slider(
+                value: _minFare.clamp(20, 500).toDouble(),
+                min: 20,
+                max: 500,
+                divisions: 48,
+                activeColor: const Color(0xFFF97316),
+                onChanged: (v) => setState(() => _minFare = v.round()),
+                onChangeEnd: (_) => _saveRulesToPrefs(),
+              ),
+              Slider(
+                value: _dropRangeKm.clamp(2, 30),
+                min: 2,
+                max: 30,
+                divisions: 28,
+                activeColor: const Color(0xFF2563EB),
+                onChanged: (v) => setState(() => _dropRangeKm = v),
+                onChangeEnd: (_) => _saveRulesToPrefs(),
+              ),
               _ruleToggle('Minimum Fare Filter', _minFareFilter, const Color(0xFFF97316), (v) {
                 setState(() => _minFareFilter = v);
                 _saveRulesToPrefs();
@@ -2359,6 +2690,21 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _shiftPill(String label, int count, Color dotColor) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
+        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(10)),
+        child: Column(
+          children: [
+            Text(label, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: dotColor)),
+            Text('$count', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: Colors.white)),
+          ],
+        ),
+      ),
     );
   }
 

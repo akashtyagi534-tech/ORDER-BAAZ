@@ -127,6 +127,7 @@ jobs:
               <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n"""
           svc = """        <service
                   android:name=".OrderAutoAcceptService"
@@ -152,7 +153,7 @@ jobs:
                   android:exported="false"/>
               <service
                   android:name=".OrderKeepAliveService"
-                  android:foregroundServiceType="dataSync"
+                  android:foregroundServiceType="dataSync|location"
                   android:exported="false"/>\n"""
           if "xmlns:tools" not in s:
               s = s.replace("<manifest ", "<manifest xmlns:tools=\"http://schemas.android.com/tools\" ", 1)
@@ -233,6 +234,7 @@ jobs:
               "VIBRATE",
               "FOREGROUND_SERVICE",
               "FOREGROUND_SERVICE_DATA_SYNC",
+              "FOREGROUND_SERVICE_LOCATION",
               "REQUEST_INSTALL_PACKAGES",
               "QUERY_ALL_PACKAGES",
               "BIND_ACCESSIBILITY_SERVICE",

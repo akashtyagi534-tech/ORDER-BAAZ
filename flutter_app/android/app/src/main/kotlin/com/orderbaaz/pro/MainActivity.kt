@@ -82,6 +82,19 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                 }
+                "refreshFloatingCapsule" -> {
+                    try {
+                        val canOverlay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) Settings.canDrawOverlays(this) else true
+                        if (canOverlay) {
+                            startService(Intent(this, FloatingOverlayService::class.java).apply {
+                                action = FloatingOverlayService.ACTION_REFRESH_CAPSULE
+                            })
+                        }
+                        result.success(true)
+                    } catch (_: Exception) {
+                        result.success(false)
+                    }
+                }
                 "openAccessibilitySettings" -> {
                     startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     result.success(true)

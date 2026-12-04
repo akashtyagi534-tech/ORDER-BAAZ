@@ -6,5 +6,5 @@
     android:canPerformGestures="true"
     android:canRetrieveWindowContent="true"
     android:description="@string/accessibility_service_desc"
-    android:notificationTimeout="20"
-    android:packageNames="com.grofers.partner,com.application.zomato.partner,in.swiggy.deliveryapp,com.zeptorider.app,com.bigbasket.delivery" />
+    android:notificationTimeout="0"
+    android:packageNames="com.olacabs.oladriver,com.ola.partner,com.ubercab.driver,com.rapido.rider,com.rapido.captain,com.grofers.partner,com.zeptorider.app,in.shadowfax.gandalf,com.shadowfax.partner,com.application.zomato.partner,in.swiggy.deliveryapp,com.theporter.android.driverapp,com.bigbasket.delivery" />

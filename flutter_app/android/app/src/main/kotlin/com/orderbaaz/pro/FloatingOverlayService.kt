@@ -25,10 +25,14 @@ class FloatingOverlayService : Service() {
 
     companion object {
         const val ACTION_SHOW_ORDER_ALERT = "com.orderbaaz.pro.SHOW_ORDER_ALERT"
+        const val ACTION_REFRESH_CAPSULE = "com.orderbaaz.pro.REFRESH_CAPSULE"
     }
 
     private var windowManager: WindowManager? = null
     private var capsuleView: LinearLayout? = null
+    private var capsuleBg: GradientDrawable? = null
+    private var statusBtn: TextView? = null
+    private var actionBtn: TextView? = null
     private var alertBannerView: LinearLayout? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val hideAlertRunnable = Runnable { removeOrderAlertBanner() }
@@ -44,6 +48,7 @@ class FloatingOverlayService : Service() {
             cornerRadius = 52f
             setStroke(3, Color.parseColor("#00E676"))
         }
+        capsuleBg = bg
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -51,39 +56,57 @@ class FloatingOverlayService : Service() {
             setPadding(24, 14, 24, 14)
         }
 
-        val statusBtn = TextView(this).apply {
-            text = "⚡ OrderBaaz ON"
-            setTextColor(Color.parseColor("#00E676"))
+        val stBtn = TextView(this).apply {
             textSize = 12f
+            setTypeface(null, Typeface.BOLD)
         }
+        statusBtn = stBtn
 
-        val reArmBtn = TextView(this).apply {
-            text = "  |  🔄 Re-Arm"
-            setTextColor(Color.parseColor("#00B0FF"))
+        val actBtn = TextView(this).apply {
             textSize = 12f
+            setTypeface(null, Typeface.BOLD)
         }
+        actionBtn = actBtn
 
-        statusBtn.setOnClickListener {
+        stBtn.setOnClickListener {
             val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
-            val cur = prefs.getBoolean("flutter.auto_pick_enabled", false)
-            prefs.edit().putBoolean("flutter.auto_pick_enabled", !cur).apply()
-            statusBtn.text = if (!cur) "⚡ Auto-Pick ON" else "⏸ Paused"
-            statusBtn.setTextColor(if (!cur) Color.parseColor("#00E676") else Color.parseColor("#FFAB00"))
+            val clashPaused = prefs.getBoolean("flutter.clash_guard_paused", false)
+            if (clashPaused) {
+                prefs.edit()
+                    .putBoolean("flutter.clash_guard_paused", false)
+                    .putBoolean("flutter.auto_pick_enabled", true)
+                    .putBoolean("flutter.trip_paused", false)
+                    .apply()
+            } else {
+                val cur = prefs.getBoolean("flutter.auto_pick_enabled", true)
+                prefs.edit().putBoolean("flutter.auto_pick_enabled", !cur).apply()
+            }
+            refreshCapsuleUi()
         }
 
-        reArmBtn.setOnClickListener {
+        actBtn.setOnClickListener {
             val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
-            prefs.edit()
-                .putBoolean("flutter.trip_paused", false)
-                .putBoolean("flutter.auto_pick_enabled", true)
-                .apply()
-            statusBtn.text = "⚡ Auto-Pick ON"
-            statusBtn.setTextColor(Color.parseColor("#00E676"))
+            val clashPaused = prefs.getBoolean("flutter.clash_guard_paused", false)
+            if (clashPaused) {
+                prefs.edit()
+                    .putBoolean("flutter.clash_guard_paused", false)
+                    .putBoolean("flutter.auto_pick_enabled", true)
+                    .putBoolean("flutter.trip_paused", false)
+                    .apply()
+            } else {
+                val cur = prefs.getBoolean("flutter.auto_pick_enabled", true)
+                prefs.edit()
+                    .putBoolean("flutter.trip_paused", false)
+                    .putBoolean("flutter.auto_pick_enabled", !cur)
+                    .apply()
+            }
+            refreshCapsuleUi()
         }
 
-        layout.addView(statusBtn)
-        layout.addView(reArmBtn)
+        layout.addView(stBtn)
+        layout.addView(actBtn)
         capsuleView = layout
+        refreshCapsuleUi()
 
         val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -131,12 +154,44 @@ class FloatingOverlayService : Service() {
         } catch (_: Exception) {}
     }
 
+    private fun refreshCapsuleUi() {
+        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        val autoPick = prefs.getBoolean("flutter.auto_pick_enabled", true)
+        val clashPaused = prefs.getBoolean("flutter.clash_guard_paused", false)
+        val olaTurbo = prefs.getBoolean("flutter.ola_turbo_mode", false)
+
+        if (clashPaused) {
+            statusBtn?.text = "⏸ Clash Guard"
+            statusBtn?.setTextColor(Color.parseColor("#F59E0B"))
+            actionBtn?.text = "  |  ▶ Resume Searching"
+            actionBtn?.setTextColor(Color.parseColor("#34D399"))
+            capsuleBg?.setStroke(3, Color.parseColor("#F59E0B"))
+        } else if (autoPick) {
+            statusBtn?.text = if (olaTurbo) "⚡ OLA TURBO ON" else "⚡ ACTIVE"
+            statusBtn?.setTextColor(Color.parseColor("#00E676"))
+            actionBtn?.text = "  |  ⏸ Pause"
+            actionBtn?.setTextColor(Color.parseColor("#FBBF24"))
+            capsuleBg?.setStroke(3, Color.parseColor("#00E676"))
+        } else {
+            statusBtn?.text = "⏸ PAUSED"
+            statusBtn?.setTextColor(Color.parseColor("#FBBF24"))
+            actionBtn?.text = "  |  ▶ Turn ON"
+            actionBtn?.setTextColor(Color.parseColor("#34D399"))
+            capsuleBg?.setStroke(3, Color.parseColor("#F59E0B"))
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_SHOW_ORDER_ALERT) {
-            val platform = intent.getStringExtra("platform") ?: "Delivery"
-            val summary = intent.getStringExtra("summary") ?: "New high-priority order incoming!"
-            val targetPackage = intent.getStringExtra("targetPackage") ?: ""
-            mainHandler.post { showOrderAlertBanner(platform, summary, targetPackage) }
+        when (intent?.action) {
+            ACTION_SHOW_ORDER_ALERT -> {
+                val platform = intent.getStringExtra("platform") ?: "Delivery"
+                val summary = intent.getStringExtra("summary") ?: "New high-priority ride/order incoming!"
+                val targetPackage = intent.getStringExtra("targetPackage") ?: ""
+                mainHandler.post { showOrderAlertBanner(platform, summary, targetPackage) }
+            }
+            ACTION_REFRESH_CAPSULE -> {
+                mainHandler.post { refreshCapsuleUi() }
+            }
         }
         return START_NOT_STICKY
     }
@@ -185,7 +240,7 @@ class FloatingOverlayService : Service() {
         }
 
         val titleView = TextView(this).apply {
-            text = "⚡ NEW $platform ORDER ALERT"
+            text = "⚡ NEW $platform ALERT"
             setTextColor(Color.parseColor("#34D399"))
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
