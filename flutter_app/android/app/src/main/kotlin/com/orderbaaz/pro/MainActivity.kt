@@ -11,6 +11,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
 import android.view.WindowManager
@@ -116,6 +117,17 @@ class MainActivity : FlutterActivity() {
                 "openBatterySettings" -> {
                     startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                     result.success(true)
+                }
+                "stopFloatingCapsule" -> {
+                    stopService(Intent(this, FloatingOverlayService::class.java))
+                    result.success(true)
+                }
+                "isBatteryOptimizationIgnored" -> {
+                    val ignored = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                        pm.isIgnoringBatteryOptimizations(packageName)
+                    } else true
+                    result.success(ignored)
                 }
                 "isOverlayEnabled" -> {
                     val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) Settings.canDrawOverlays(this) else true

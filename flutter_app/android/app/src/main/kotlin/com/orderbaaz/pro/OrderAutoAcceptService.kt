@@ -17,6 +17,11 @@ import android.os.VibratorManager
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.regex.Pattern
 import kotlin.random.Random
 
@@ -52,6 +57,7 @@ class OrderAutoAcceptService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var lastClickTimestamp = 0L
     private var lastKeepOnlineTimestamp = 0L
+    private var lastSkipLogTimestamp = 0L
     private var burstActive = false
 
     override fun onServiceConnected() {
@@ -71,7 +77,7 @@ class OrderAutoAcceptService : AccessibilityService() {
         if (burstActive) return
         burstActive = true
         var ticks = 0
-        val maxTicks = 120 // 120 * 12ms = ~1.44s high-frequency burst
+        val maxTicks = 120
 
         val burstRunnable = object : Runnable {
             override fun run() {
@@ -132,6 +138,56 @@ class OrderAutoAcceptService : AccessibilityService() {
         } catch (_: Exception) {}
     }
 
+    private fun appendScannerEvent(appLabel: String, fare: Long, km: Double, decision: String, nowMs: Long) {
+        try {
+            if (!decision.startsWith("ACCEPTED") && !decision.startsWith("KEEP-ONLINE")) {
+                if (nowMs - lastSkipLogTimestamp < 2500L) return
+                lastSkipLogTimestamp = nowMs
+            }
+            val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+            val prevStr = prefs.getString("flutter.scanner_events_json", "[]") ?: "[]"
+            val arr = try { JSONArray(prevStr) } catch (_: Exception) { JSONArray() }
+            val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(nowMs))
+            val obj = JSONObject().apply {
+                put("ts", nowMs)
+                put("time", timeStr)
+                put("app", appLabel)
+                put("fare", fare)
+                put("km", if (km > 0) String.format(Locale.US, "%.1f", km) else "--")
+                put("decision", decision)
+            }
+            val next = JSONArray()
+            next.put(obj)
+            val maxItems = 39
+            for (i in 0 until minOf(arr.length(), maxItems)) {
+                next.put(arr.get(i))
+            }
+            prefs.edit().putString("flutter.scanner_events_json", next.toString()).apply()
+        } catch (_: Exception) {}
+    }
+
+    private fun appendOrderHistory(appLabel: String, fare: Long, km: Double, nowMs: Long) {
+        try {
+            val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+            val prevStr = prefs.getString("flutter.order_history_json", "[]") ?: "[]"
+            val arr = try { JSONArray(prevStr) } catch (_: Exception) { JSONArray() }
+            val timeStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(nowMs))
+            val obj = JSONObject().apply {
+                put("app", appLabel)
+                put("amount", "₹$fare")
+                put("km", if (km > 0) "${String.format(Locale.US, "%.1f", km)} km" else "Nearby")
+                put("time", timeStr)
+                put("status", "Auto-Accepted")
+            }
+            val next = JSONArray()
+            next.put(obj)
+            for (i in 0 until minOf(arr.length(), 49)) {
+                next.put(arr.get(i))
+            }
+            prefs.edit().putString("flutter.order_history_json", next.toString()).apply()
+        } catch (_: Exception) {}
+    }
+
     private fun performClickOrGesture(node: AccessibilityNodeInfo) {
         val rect = Rect()
         node.getBoundsInScreen(rect)
@@ -173,7 +229,7 @@ class OrderAutoAcceptService : AccessibilityService() {
         clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
-    private fun handleKeepOnlinePopups(allTexts: List<String>, keepOnlineNode: AccessibilityNodeInfo?, now: Long): Boolean {
+    private fun handleKeepOnlinePopups(appLabel: String, allTexts: List<String>, keepOnlineNode: AccessibilityNodeInfo?, now: Long): Boolean {
         if (keepOnlineNode == null || now - lastKeepOnlineTimestamp < 2500L) return false
         val joined = allTexts.joinToString(" ").lowercase()
         val hasSafeContext = joined.contains("online") ||
@@ -197,6 +253,7 @@ class OrderAutoAcceptService : AccessibilityService() {
 
         lastKeepOnlineTimestamp = now
         performClickOrGesture(keepOnlineNode)
+        appendScannerEvent(appLabel, 0L, -1.0, "KEEP-ONLINE", now)
         return true
     }
 
@@ -272,19 +329,18 @@ class OrderAutoAcceptService : AccessibilityService() {
         scanTree(root)
         val now = System.currentTimeMillis()
 
-        // Always keep Ola / Uber / Rapido online automatically on idle prompts (even if Clash Guard is active)
         if (acceptNode == null) {
-            return handleKeepOnlinePopups(allTexts, keepOnlineNode, now)
+            return handleKeepOnlinePopups(appLabel, allTexts, keepOnlineNode, now)
         }
 
         if (!autoPickEnabled || clashPaused || tripPaused) {
-            return handleKeepOnlinePopups(allTexts, keepOnlineNode, now)
+            return handleKeepOnlinePopups(appLabel, allTexts, keepOnlineNode, now)
         }
 
         val targetNode = acceptNode ?: return false
 
         var detectedAmount = -1.0
-        var detectedKm = -1.0
+        val detectedKms = mutableListOf<Double>()
 
         for (line in allTexts) {
             if (detectedAmount < 0) {
@@ -294,40 +350,81 @@ class OrderAutoAcceptService : AccessibilityService() {
                     if (parsed != null && parsed in 10.0..10000.0) detectedAmount = parsed
                 }
             }
-            if (detectedKm < 0) {
-                val dm = distPattern.matcher(line)
-                if (dm.find()) {
-                    val kmVal = dm.group(1)?.toDoubleOrNull()
-                    if (kmVal != null && kmVal in 0.1..80.0) detectedKm = kmVal
-                }
+            val dm = distPattern.matcher(line)
+            while (dm.find()) {
+                val kmVal = dm.group(1)?.toDoubleOrNull()
+                if (kmVal != null && kmVal in 0.1..80.0) detectedKms.add(kmVal)
             }
+        }
+
+        val pickupKmParsed = if (detectedKms.isNotEmpty()) detectedKms.first() else -1.0
+        val dropKmParsed = if (detectedKms.size > 1) detectedKms.last() else pickupKmParsed
+        val logKm = if (dropKmParsed > 0) dropKmParsed else pickupKmParsed
+        val logFare = if (detectedAmount > 0) detectedAmount.toLong() else 0L
+
+        // Service category toggles (Passenger Ride vs Parcel / Goods Delivery)
+        val joinedLower = allTexts.joinToString(" ").lowercase()
+        val isParcelPopup = joinedLower.contains("parcel") ||
+            joinedLower.contains("package") ||
+            joinedLower.contains("courier") ||
+            joinedLower.contains("goods") ||
+            joinedLower.contains("porter") ||
+            appKey in setOf("blinkit", "zepto", "shadowfax", "zomato", "swiggy", "porter", "bigbasket")
+        val passengerAllowed = prefs.getBoolean("flutter.service_passenger", true)
+        val parcelAllowed = prefs.getBoolean("flutter.service_parcel", true)
+        if (isParcelPopup && !parcelAllowed && appKey in setOf("ola", "uber", "rapido", "porter")) {
+            appendScannerEvent(appLabel, logFare, logKm, "SKIPPED (Parcel OFF)", now)
+            return false
+        }
+        if (!isParcelPopup && !passengerAllowed && appKey in setOf("ola", "uber", "rapido")) {
+            appendScannerEvent(appLabel, logFare, logKm, "SKIPPED (Passenger Ride OFF)", now)
+            return false
         }
 
         val filterMode = prefs.getString("flutter.filter_mode", "min") ?: "min"
         val minPrice = prefs.getLong("flutter.min_price", 50L).toDouble()
         val maxPrice = prefs.getLong("flutter.max_price", 2000L).toDouble()
-        val maxDistKm = prefs.getLong("flutter.max_distance_km", 15L).toDouble()
+        val pickupLimitEnabled = prefs.getBoolean("flutter.pickup_range_limit", true)
+        val maxPickupKm = try {
+            prefs.getLong("flutter.pickup_range_km_x10", 30L).toDouble() / 10.0
+        } catch (_: Exception) { 3.0 }
         val dropLimitEnabled = prefs.getBoolean("flutter.drop_range_limit", true)
+        val maxDistKm = prefs.getLong("flutter.max_distance_km", 15L).toDouble()
 
         if (filterMode != "all") {
-            if (detectedAmount <= 0.0) return false
+            if (detectedAmount <= 0.0) {
+                appendScannerEvent(appLabel, 0L, logKm, "SKIPPED (No Fare Found)", now)
+                return false
+            }
             val payoutMatches = when (filterMode) {
                 "max" -> detectedAmount <= maxPrice
                 "range" -> detectedAmount in minPrice..maxPrice
                 else -> detectedAmount >= minPrice
             }
-            if (!payoutMatches) return false
+            if (!payoutMatches) {
+                appendScannerEvent(appLabel, logFare, logKm, "SKIPPED (Below Min ₹${minPrice.toInt()})", now)
+                return false
+            }
         }
 
-        if (dropLimitEnabled && maxDistKm > 0.0 && detectedKm > 0.0) {
-            if (detectedKm > maxDistKm) return false
+        if (pickupLimitEnabled && maxPickupKm > 0.0 && detectedKms.size >= 2 && pickupKmParsed > maxPickupKm) {
+            appendScannerEvent(appLabel, logFare, logKm, "SKIPPED (Pickup >${maxPickupKm}km)", now)
+            return false
+        }
+
+        if (dropLimitEnabled && maxDistKm > 0.0 && dropKmParsed > maxDistKm) {
+            appendScannerEvent(appLabel, logFare, logKm, "SKIPPED (Drop >${maxDistKm.toInt()}km)", now)
+            return false
         }
 
         val goHomeEnabled = prefs.getBoolean("flutter.go_home_filter", false)
         val homeArea = (prefs.getString("flutter.home_area", "") ?: "").trim().lowercase()
         if (goHomeEnabled && homeArea.isNotEmpty() && homeArea != "home zone") {
             val matchesHome = allTexts.any { it.lowercase().contains(homeArea) }
-            if (!matchesHome) return false
+            if (!matchesHome) {
+                appendScannerEvent(appLabel, logFare, logKm, "SKIPPED (Off Go-Home Route)", now)
+                return false
+            }
         }
 
         if (now - lastClickTimestamp < 1200L) return false
@@ -353,10 +450,12 @@ class OrderAutoAcceptService : AccessibilityService() {
         }
         editor.apply()
 
+        appendScannerEvent(appLabel, finalAmount, logKm, "ACCEPTED", now)
+        appendOrderHistory(appLabel, finalAmount, logKm, now)
         wakeScreenBrief()
 
         val delay = if (reactionDelayMs <= 80L) {
-            Random.nextLong(5L, 19L) // Sub-100ms Turbo catch
+            Random.nextLong(5L, 19L)
         } else {
             (reactionDelayMs - 45L) + Random.nextLong(10L, 25L)
         }
