@@ -1,5 +1,6 @@
 package com.orderbaaz.pro
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -15,6 +16,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager
 import androidx.core.app.NotificationCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -108,6 +110,18 @@ class MainActivity : FlutterActivity() {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                     startActivity(intent)
+                    result.success(true)
+                }
+                "openSecuritySettings" -> {
+                    try {
+                        startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        })
+                    } catch (_: Exception) {
+                        startActivity(Intent(Settings.ACTION_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        })
+                    }
                     result.success(true)
                 }
                 "openNotificationListenerSettings" -> {
@@ -269,20 +283,41 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun checkAccessibilityEnabled(): Boolean {
-        val expected = "${packageName}/${OrderAutoAcceptService::class.java.canonicalName}"
+        if (OrderRaceBus.serviceInstance != null) return true
+        try {
+            val am = getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+            val enabledList = am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+            if (enabledList.any { it.resolveInfo?.serviceInfo?.packageName == packageName }) {
+                return true
+            }
+        } catch (_: Exception) {}
+
+        val expectedCn = ComponentName(this, OrderAutoAcceptService::class.java)
         val enabledServices = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
         val splitter = TextUtils.SimpleStringSplitter(':')
         splitter.setString(enabledServices)
         while (splitter.hasNext()) {
-            if (splitter.next().equals(expected, ignoreCase = true)) return true
+            val entry = splitter.next()
+            val cn = ComponentName.unflattenFromString(entry)
+            if (cn == expectedCn || entry.contains(expectedCn.flattenToString(), ignoreCase = true) || entry.contains(expectedCn.flattenToShortString(), ignoreCase = true)) {
+                return true
+            }
         }
         return false
     }
 
     private fun checkNotificationListenerEnabled(): Boolean {
-        val cn = ComponentName(this, OrderNotificationListener::class.java).flattenToString()
+        val expectedCn = ComponentName(this, OrderNotificationListener::class.java)
         val flat = Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: return false
-        return flat.contains(cn)
+        val splitter = TextUtils.SimpleStringSplitter(':')
+        splitter.setString(flat)
+        while (splitter.hasNext()) {
+            val entry = splitter.next()
+            if (ComponentName.unflattenFromString(entry) == expectedCn || entry.contains("OrderNotificationListener", ignoreCase = true)) {
+                return true
+            }
+        }
+        return false
     }
 
     private fun postUpdateNotification(title: String, body: String) {

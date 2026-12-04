@@ -1030,12 +1030,13 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(color: const Color(0xFFFFFBEB), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFFDE68A))),
                 child: const Text(
-                  'Android 13/14/15 hides "Allow restricted settings" in App Info until you trigger Accessibility once first:\n'
-                  '1. Tap Step 1 → Tap "OrderBaaz Pro" once (shows Restricted Setting).\n'
+                  'Android 13/14/15 (Samsung / Motorola) Setup:\n'
+                  '1. Tap Step 1 → Open Installed Apps → Tap "OrderBaaz Pro" once (if Restricted Setting appears).\n'
                   '2. Tap Step 2 → Tap ⋮ (top-right) → "Allow restricted settings".\n'
-                  '3. Tap Step 3 → Turn ON "OrderBaaz Pro" (return here -> auto ACTIVE!).\n\n'
-                  'हिंदी: पहले Step 1 दबाकर 1 बार OrderBaaz Pro पर टैप करें, फिर Step 2 से ⋮ → Allow restricted settings ऑन करें, फिर Step 3 से चालू करें।',
-                  style: TextStyle(fontSize: 12, height: 1.4, color: Color(0xFF78350F), fontWeight: FontWeight.w600),
+                  '3. Tap Step 3 → Turn ON "OrderBaaz Pro" (returns & unlocks automatically).\n'
+                  'Note (Samsung): If ⋮ menu is missing, turn OFF "Auto Blocker" in Security Settings.\n\n'
+                  'हिंदी (Samsung): Installed apps में जाकर Step 1 से 1 बार टैप करें → Step 2 में ⋮ से Allow restricted settings ऑन करें → Step 3 से चालू करें। अगर न दिखे तो Auto Blocker बंद करें।',
+                  style: TextStyle(fontSize: 11.5, height: 1.38, color: Color(0xFF78350F), fontWeight: FontWeight.w600),
                 ),
               ),
               const SizedBox(height: 12),
@@ -1099,6 +1100,15 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
                   },
                   icon: const Icon(Icons.install_mobile, size: 18),
                   label: const Text('Still Restricted? Re-Install via Session Installer', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: TextButton.icon(
+                  onPressed: () => platformChannel.invokeMethod('openSecuritySettings'),
+                  icon: const Icon(Icons.security_rounded, size: 17, color: Color(0xFF475569)),
+                  label: const Text('Samsung Auto Blocker? Open Security Settings', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: Color(0xFF475569))),
                 ),
               ),
             ],
