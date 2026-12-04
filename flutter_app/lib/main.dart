@@ -241,8 +241,6 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
   bool _dropRangeLimit = true;
   bool _passengerRide = true;
   bool _parcelOrders = true;
-  bool _pickupAreaFilter = false;
-  bool _dropAreaFilter = false;
   bool _goHomeFilter = false;
   String _homeArea = 'Home Zone';
 
@@ -2039,7 +2037,7 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.bolt_rounded, color: Colors.white, size: 28),
+              const Icon(Icons.bolt_rounded, color: Colors.white, size: 28),
               Text(
                 isLive ? 'POWER ON' : 'PAUSED',
                 style: const TextStyle(color: Colors.white, fontSize: 8.5, fontWeight: FontWeight.w900, letterSpacing: 0.3),
@@ -2614,7 +2612,7 @@ class _ClientShellState extends State<ClientShell> with WidgetsBindingObserver {
                       style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: fg, fontFamily: isExp ? null : 'monospace'),
                     ),
                   ),
-                  Text(isExp ? 'RENEW' : _planTier.toUpperCase(), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: const Color(0xFFF97316))),
+                  Text(isExp ? 'RENEW' : _planTier.toUpperCase(), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFFF97316))),
                 ],
               ),
             ),
