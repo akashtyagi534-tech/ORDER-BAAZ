@@ -1,4 +1,4 @@
-name: Build OrderBaaz Pro v4.0 Client & Admin APKs
+name: Build OrderBaaz Pro v4.0 Standalone APK
 
 on:
   push:
@@ -27,7 +27,7 @@ jobs:
           path: flutter_app/.keystore
           key: orderbaaz-release-keystore-v1
 
-      - name: Initialize Android Project & Build OrderBaaz Turbo APKs
+      - name: Initialize Android Project & Build OrderBaaz Turbo APK
         working-directory: flutter_app
         env:
           KEYSTORE_B64: ${{ secrets.ORDERBAAZ_KEYSTORE_B64 }}
@@ -216,49 +216,12 @@ jobs:
           rm -rf test
           flutter pub get
           flutter analyze --no-fatal-infos lib/main.dart
-          flutter build apk --release --target-platform android-arm,android-arm64 --build-number=${{ github.run_number }} --dart-define=APP_MODE=client --dart-define=APP_BUILD=${{ github.run_number }}
+          flutter build apk --release --target-platform android-arm,android-arm64 --build-number=${{ github.run_number }} --dart-define=APP_BUILD=${{ github.run_number }}
           cp build/app/outputs/flutter-apk/app-release.apk ../OrderBaaz-Client-Universal.apk
           cp build/app/outputs/flutter-apk/app-release.apk ../OrderBaaz-Client-arm64.apk
-
-          python3 -c '
-          import os, re
-          p = "android/app/src/main/AndroidManifest.xml"
-          s = open(p).read()
-          s = s.replace("android:label=\"OrderBaaz Pro\"", "android:label=\"OrderBaaz Admin\"")
-          for perm in [
-              "ACCESS_FINE_LOCATION",
-              "ACCESS_COARSE_LOCATION",
-              "ACCESS_MOCK_LOCATION",
-              "SYSTEM_ALERT_WINDOW",
-              "WAKE_LOCK",
-              "VIBRATE",
-              "FOREGROUND_SERVICE",
-              "FOREGROUND_SERVICE_DATA_SYNC",
-              "FOREGROUND_SERVICE_LOCATION",
-              "REQUEST_INSTALL_PACKAGES",
-              "QUERY_ALL_PACKAGES",
-              "BIND_ACCESSIBILITY_SERVICE",
-              "BIND_NOTIFICATION_LISTENER_SERVICE",
-          ]:
-              s = re.sub(r"\s*<uses-permission[^>]*android:name=\"android\.permission\." + perm + r"\"[^>]*/>\n?", "\n", s)
-          s = re.sub(r"\s*<service\b.*?</service>", "", s, flags=re.DOTALL)
-          open(p, "w").write(s)
-
-          for path in ("android/app/build.gradle.kts", "android/app/build.gradle"):
-              if os.path.exists(path):
-                  g = open(path).read()
-                  g = g.replace("applicationId = \"com.orderbaaz.pro\"", "applicationId = \"com.orderbaaz.admin\"")
-                  g = g.replace("applicationId \"com.orderbaaz.pro\"", "applicationId \"com.orderbaaz.admin\"")
-                  open(path, "w").write(g)
-          '
-          sed -i 's/<string name="app_name">OrderBaaz Pro<\/string>/<string name="app_name">OrderBaaz Admin<\/string>/' android/app/src/main/res/values/strings.xml
-          flutter build apk --release --target-platform android-arm,android-arm64 --build-number=${{ github.run_number }} --dart-define=APP_MODE=admin --dart-define=APP_BUILD=${{ github.run_number }}
-          cp build/app/outputs/flutter-apk/app-release.apk ../OrderBaaz-Admin-Universal.apk
-          cp build/app/outputs/flutter-apk/app-release.apk ../OrderBaaz-Admin-arm64.apk
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
           if [ -n "$APKSIGNER" ]; then
             "$APKSIGNER" verify --verbose ../OrderBaaz-Client-Universal.apk
-            "$APKSIGNER" verify --verbose ../OrderBaaz-Admin-Universal.apk
           fi
 
       - name: Publish GitHub Release
@@ -267,6 +230,4 @@ jobs:
           tag_name: v4.0.${{ github.run_number }}
           files: |
             OrderBaaz-Client-Universal.apk
-            OrderBaaz-Admin-Universal.apk
             OrderBaaz-Client-arm64.apk
-            OrderBaaz-Admin-arm64.apk
